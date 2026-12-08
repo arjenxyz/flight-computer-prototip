@@ -95,9 +95,7 @@ export function buildTelemetry(s: NavState): Telemetry {
 export type LinkStatus = "NO_CONFIG" | "CONNECTING" | "WAITING" | "LINKED" | "ERROR";
 
 export function useRemoteLink(code: string) {
-  const { state, engine, loadRoute } = useNav();
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  const { engine, loadRoute } = useNav();
   const [status, setStatus] = useState<LinkStatus>(supabase() ? "CONNECTING" : "NO_CONFIG");
   const [lastRx, setLastRx] = useState<number | null>(null);
   const [dim, setDim] = useState(1);
@@ -153,7 +151,7 @@ export function useRemoteLink(code: string) {
         case "PING":
           break;
       }
-      void ch?.send({ type: "broadcast", event: "tlm", payload: buildTelemetry(stateRef.current) });
+      void ch?.send({ type: "broadcast", event: "tlm", payload: buildTelemetry(engine.getState()) });
     };
 
     ch.on("broadcast", { event: "cmd" }, ({ payload }) => onCmd(payload as FccCommand))
@@ -180,7 +178,7 @@ export function useRemoteLink(code: string) {
 
     const tlm = setInterval(() => {
       if (!linkedRef.current) return;
-      void ch?.send({ type: "broadcast", event: "tlm", payload: buildTelemetry(stateRef.current) });
+      void ch?.send({ type: "broadcast", event: "tlm", payload: buildTelemetry(engine.getState()) });
     }, 250);
 
     return () => {

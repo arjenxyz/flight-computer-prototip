@@ -310,7 +310,10 @@ export class FlightSimEngine {
       elapsedSec: this.state.simElapsedSec,
     };
     const phase = phaseFromProfile(profile);
-    const onGround = altitudeFt - Math.min(ctx.route.from.elevationFt, ctx.route.to.elevationFt) < 30 && (phase === "PARKED" || phase === "TAXI" || phase === "TAKEOFF");
+    const onGround =
+      phase === "PARKED" ||
+      phase === "TAXI" ||
+      (phase === "TAKEOFF" && altitudeFt - ctx.route.from.elevationFt < 30);
 
     if (ctx.phoneEngaged && this.lastControl) {
       const ctrl = this.lastControl;
