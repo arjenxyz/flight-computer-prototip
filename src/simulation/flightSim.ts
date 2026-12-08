@@ -11,7 +11,7 @@ import type {
   Waypoint,
   LatLon,
 } from "../types/navigation";
-import type { PhoneControlData, SmoothingLevel } from "../types/control";
+import type { PhoneControlData, SmoothingLevel } from "../link/protocol";
 import { DEMO_ROUTE } from "./demoRoute";
 import {
   bearingDeg,
@@ -27,8 +27,10 @@ import {
   approachVs,
   maxVsForPhase,
   phaseFromProgress,
+  phaseFromProfile,
+  profileAltitudeFt,
+  type ProfileInput,
   phaseTasTarget,
-  targetAltitudeFt,
   targetPitch,
 } from "./phaseManager";
 
@@ -152,17 +154,13 @@ function routeProgress(
   totalDist: number,
 ): number {
   if (plan.waypoints.length < 2 || totalDist < 1) return 0;
-  let flown = 0;
-  for (let i = 0; i < plan.activeIndex; i++) {
-    flown += distanceNm(
-      plan.waypoints[i].position,
-      plan.waypoints[i + 1].position,
-    );
+  if (plan.activeIndex >= plan.waypoints.length) return 1;
+  // remaining = to active waypoint + all legs after it
+  let remaining = distanceNm(pos, plan.waypoints[plan.activeIndex].position);
+  for (let i = plan.activeIndex; i < plan.waypoints.length - 1; i++) {
+    remaining += distanceNm(plan.waypoints[i].position, plan.waypoints[i + 1].position);
   }
-  if (plan.activeIndex < plan.waypoints.length) {
-    flown += distanceNm(plan.waypoints[plan.activeIndex].position, pos);
-  }
-  return Math.min(1, Math.max(0, flown / totalDist));
+  return Math.min(1, Math.max(0, 1 - remaining / totalDist));
 }
 
 function bankToTurnRateDegPerSec(bankDeg: number, tasKt: number): number {
@@ -183,8 +181,11 @@ interface SimContext {
 function createStateFromRoute(route: LoadedRoutePayload): NavState {
   const plan = buildPlan(route.waypoints);
   const depPos = { lat: route.from.lat, lon: route.from.lon };
+  const firstFix = route.waypoints.findIndex((w) => distanceNm(depPos, w.position) > 1);
+  plan.activeIndex = firstFix > 0 ? firstFix : 0;
   const firstWpt =
-    route.waypoints[0]?.position ?? { lat: route.to.lat, lon: route.to.lon };
+    route.waypoints.find((w) => distanceNm(depPos, w.position) > 1)?.position ??
+    { lat: route.to.lat, lon: route.to.lon };
   const heading = bearingDeg(depPos, firstWpt);
   const aircraft = buildAircraftAt(
     { lat: route.from.lat, lon: route.from.lon },
@@ -214,6 +215,9 @@ function createStateFromRoute(route: LoadedRoutePayload): NavState {
     trail: [{ ...aircraft.position }],
     hdgHold: false,
     hdgHoldTarget: null,
+    apSpd: null,
+    apAlt: null,
+    simRate: 1,
     wptCapturePulse: false,
   };
 }
@@ -243,7 +247,7 @@ export class FlightSimEngine {
     return {
       route: this.route,
       totalDistNm: Math.max(this.route.distanceNm, 10),
-      cruiseTas: DEMO_ROUTE.tas,
+      cruiseTas: this.route.cruiseAltFt >= 25000 ? 450 : this.route.cruiseAltFt >= 15000 ? 360 : 280,
       phoneEngaged:
         this.state.phoneLink.enabled &&
         this.state.phoneLink.connected &&
@@ -260,7 +264,10 @@ export class FlightSimEngine {
     return () => this.listeners.delete(listener);
   }
 
+  private batching = false;
+
   private emit(): void {
+    if (this.batching) return;
     for (const l of this.listeners) l(this.state);
   }
 
@@ -290,7 +297,20 @@ export class FlightSimEngine {
     let wptCapturePulse = false;
 
     const progress = routeProgress(prevAc.position, plan, ctx.totalDistNm);
-    const phase = phaseFromProgress(progress);
+    const flownNm = progress * ctx.totalDistNm;
+    const profile: ProfileInput = {
+      flownNm,
+      remainingNm: Math.max(0, ctx.totalDistNm - flownNm),
+      totalNm: ctx.totalDistNm,
+      altFt: altitudeFt,
+      depElev: ctx.route.from.elevationFt,
+      arrElev: ctx.route.to.elevationFt,
+      cruiseAlt: ctx.route.cruiseAltFt,
+      tas,
+      elapsedSec: this.state.simElapsedSec,
+    };
+    const phase = phaseFromProfile(profile);
+    const onGround = altitudeFt - Math.min(ctx.route.from.elevationFt, ctx.route.to.elevationFt) < 30 && (phase === "PARKED" || phase === "TAXI" || phase === "TAKEOFF");
 
     if (ctx.phoneEngaged && this.lastControl) {
       const ctrl = this.lastControl;
@@ -339,24 +359,26 @@ export class FlightSimEngine {
       const tasTarget = phaseTasTarget(phase, ctx.cruiseTas);
       tas = approachTas(tas, tasTarget, DT);
     } else {
-      const targetAlt = targetAltitudeFt(
-        progress,
-        ctx.route.from.elevationFt,
-        ctx.route.to.elevationFt,
-        ctx.route.cruiseAltFt,
-      );
+      const profileAlt = profileAltitudeFt(profile);
+      const targetAlt =
+        this.state.apAlt != null && phase !== "PARKED" && phase !== "TAXI" && phase !== "LANDING"
+          ? this.state.apAlt
+          : profileAlt;
       const altErr = targetAlt - altitudeFt;
       const maxVs = maxVsForPhase(phase);
-      let vsDesired = Math.max(-maxVs, Math.min(maxVs, altErr * 0.8));
+      let vsDesired = Math.max(-maxVs, Math.min(maxVs, altErr * 2.5));
       if (phase === "PARKED" || phase === "TAXI") vsDesired = 0;
       vsFpm = approachVs(vsFpm, vsDesired, DT);
       altitudeFt = altitudeFt + (vsFpm * DT) / 60;
 
-      const tasTarget = phaseTasTarget(phase, ctx.cruiseTas);
+      const tasTarget =
+        this.state.apSpd != null && phase !== "PARKED" && phase !== "TAXI"
+          ? this.state.apSpd
+          : phaseTasTarget(phase, ctx.cruiseTas);
       tas = approachTas(tas, tasTarget, DT);
 
       let bankTarget = 0;
-      if (this.state.hdgHold && this.state.hdgHoldTarget != null) {
+      if (this.state.hdgHold && this.state.hdgHoldTarget != null && !onGround) {
         const err = headingDiff(heading, this.state.hdgHoldTarget);
         if (Math.abs(err) < HDG_CAPTURE_DEG) {
           bankTarget = 0;
@@ -388,15 +410,12 @@ export class FlightSimEngine {
       pitch = pitch + (pitchTarget - pitch) * 0.08;
     }
 
-    const { track, groundSpeed } = computeTrackAndGs(
-      heading,
-      tas,
-      prevAc.wind.direction,
-      prevAc.wind.speed,
-    );
+    const { track, groundSpeed } = onGround
+      ? { track: heading, groundSpeed: tas }
+      : computeTrackAndGs(heading, tas, prevAc.wind.direction, prevAc.wind.speed);
 
     let position = prevAc.position;
-    if (tas > 5 && phase !== "PARKED") {
+    if (tas > 2) {
       const distTick = (groundSpeed * DT) / 3600;
       position = destinationPoint(prevAc.position, distTick, track);
     }
@@ -424,6 +443,7 @@ export class FlightSimEngine {
         displayMode: this.state.displayMode,
         rangeNm: this.state.rangeNm,
         simRunning: this.state.simRunning,
+        simRate: this.state.simRate,
         phoneLink: this.state.phoneLink,
         hdgHold: false,
         hdgHoldTarget: null,
@@ -479,6 +499,7 @@ export class FlightSimEngine {
       ...createStateFromRoute(payload),
       displayMode: mode,
       simRunning: wasRunning,
+      simRate: this.state.simRate,
       phoneLink,
       routeLoad: {
         loading: false,
@@ -506,7 +527,13 @@ export class FlightSimEngine {
   start(): void {
     if (this.timer) return;
     this.state = { ...this.state, simRunning: true };
-    this.timer = setInterval(() => this.tick(), 1000 / TICK_HZ);
+    this.timer = setInterval(() => {
+      const n = Math.max(1, Math.round(this.state.simRate));
+      this.batching = true;
+      for (let i = 0; i < n - 1; i++) this.tick();
+      this.batching = false;
+      this.tick();
+    }, 1000 / TICK_HZ);
     this.emit();
   }
 
@@ -542,6 +569,7 @@ export class FlightSimEngine {
       displayMode: mode,
       rangeNm: range,
       simRunning: wasRunning,
+      simRate: this.state.simRate,
       phoneLink: { ...phoneLink, engaged: false },
       hdgHold: false,
       hdgHoldTarget: null,
@@ -652,6 +680,34 @@ export class FlightSimEngine {
         lastUpdateMs: Date.now(),
       },
     };
+  }
+
+  /** FMS-managed TAS target for the current phase (for PFD magenta bug). */
+  managedTas(): number {
+    return phaseTasTarget(this.state.aircraft.phase, this.ctx().cruiseTas);
+  }
+
+  setSelectedSpeed(spd: number | null): void {
+    const v = spd == null ? null : Math.max(100, Math.min(520, Math.round(spd)));
+    this.state = { ...this.state, apSpd: v };
+    this.emit();
+  }
+
+  setSelectedAltitude(alt: number | null): void {
+    const v = alt == null ? null : Math.max(0, Math.min(41000, Math.round(alt / 100) * 100));
+    this.state = { ...this.state, apAlt: v };
+    this.emit();
+  }
+
+  setSimRate(rate: number): void {
+    const r = [1, 2, 4, 8].includes(rate) ? rate : 1;
+    this.state = { ...this.state, simRate: r };
+    this.emit();
+  }
+
+  setPausedState(paused: boolean): void {
+    if (paused) this.pause();
+    else this.resume();
   }
 
   stop(): void {

@@ -1,3 +1,34 @@
+# Flight Deck Monitor
+
+Airbus-style glass cockpit **monitor** (display only): PFD, ND (ROSE NAV / ARC / PLAN), E/WD, SD, FCU glareshield and lower panel.
+It is driven entirely from the **ArjenHub** phone app (Flight module).
+
+## How the link works
+
+- Transport: **Supabase Realtime Broadcast**, channel `fcc:<PAIR_CODE>`.
+- The monitor shows a 6-character pair code + QR (`arjenhub://flight?code=XXXXXX`) on the glareshield.
+- Phone → monitor: `cmd` (route, ND mode/range, FCU SPD/HDG/ALT, pause, sim rate, fly-by-gyro) and `ctl` (gyro stick ~15 Hz).
+- Monitor → phone: `tlm` telemetry at 4 Hz while a remote is present.
+- Protocol: `src/link/protocol.ts` (kept identical in ArjenHub `src/modules/flight/protocol.ts`).
+- `?code=XXXXXX` in the URL pins a pair code.
+
+## Setup
+
+```bash
+cp .env.example .env.local   # fill in the Supabase URL + publishable key (same project as ArjenHub)
+npm install
+npm run dev
+```
+
+On Vercel set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`.
+Routes come from Flight Plan Database directly in the browser, with a great-circle fallback.
+
+> Simulation only; not for real-world navigation.
+
+---
+
+## Legacy notes (pre-redesign)
+
 # EFIS Navigation Display — Desktop Prototype
 
 English below · Türkçe üstte

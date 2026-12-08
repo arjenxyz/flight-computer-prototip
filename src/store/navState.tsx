@@ -1,6 +1,5 @@
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -8,150 +7,58 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { DisplayMode, NavState, RangeNm } from "../types/navigation";
-import type { PhoneControlData } from "../types/control";
+import type { NavState } from "../types/navigation";
 import { FlightSimEngine, createInitialNavState } from "../simulation/flightSim";
 import { fetchFlightRoute } from "../services/routeService";
 
+export interface WxState {
+  dep?: string;
+  arr?: string;
+}
+
 interface NavContextValue {
   state: NavState;
-  routeLoading: boolean;
-  routeError: string | null;
-  setDisplayMode: (mode: DisplayMode) => void;
-  setRange: (range: RangeNm) => void;
-  cycleRange: (direction: 1 | -1) => void;
-  togglePlayPause: () => void;
-  reset: () => void;
-  loadRoute: (
-    from: string,
-    to: string,
-    apiKey?: string,
-  ) => Promise<{
-    summary: string;
-    rangeNm: number;
-  }>;
-  setPhoneEnabled: (enabled: boolean) => void;
-  setPhoneConnected: (connected: boolean) => void;
-  setPhoneEngaged: (engaged: boolean) => void;
-  applyPhoneControl: (data: PhoneControlData) => void;
-  setHdgHold: (enabled: boolean, target?: number | null) => void;
+  engine: FlightSimEngine;
+  wx: WxState;
+  loadRoute: (dep: string, arr: string) => Promise<void>;
 }
 
 const NavContext = createContext<NavContextValue | null>(null);
 
 export function NavProvider({ children }: { children: ReactNode }) {
   const engineRef = useRef<FlightSimEngine | null>(null);
-  if (!engineRef.current) {
-    engineRef.current = new FlightSimEngine();
-  }
+  if (!engineRef.current) engineRef.current = new FlightSimEngine();
+  const engine = engineRef.current;
 
   const [state, setState] = useState<NavState>(() => createInitialNavState());
+  const [wx, setWx] = useState<WxState>({});
 
   useEffect(() => {
-    const engine = engineRef.current!;
     const unsub = engine.onUpdate(setState);
     engine.start();
     return () => {
       unsub();
       engine.stop();
     };
-  }, []);
+  }, [engine]);
 
-  const setDisplayMode = useCallback((mode: DisplayMode) => {
-    engineRef.current?.setDisplayMode(mode);
-  }, []);
-
-  const setRange = useCallback((range: RangeNm) => {
-    engineRef.current?.setRange(range);
-  }, []);
-
-  const cycleRange = useCallback((direction: 1 | -1) => {
-    engineRef.current?.cycleRange(direction);
-  }, []);
-
-  const togglePlayPause = useCallback(() => {
-    engineRef.current?.togglePlayPause();
-  }, []);
-
-  const reset = useCallback(() => {
-    engineRef.current?.reset();
-  }, []);
-
-  const setPhoneEnabled = useCallback((enabled: boolean) => {
-    engineRef.current?.setPhoneEnabled(enabled);
-  }, []);
-
-  const setPhoneConnected = useCallback((connected: boolean) => {
-    engineRef.current?.setPhoneConnected(connected);
-  }, []);
-
-  const setPhoneEngaged = useCallback((engaged: boolean) => {
-    engineRef.current?.setPhoneEngaged(engaged);
-  }, []);
-
-  const applyPhoneControl = useCallback((data: PhoneControlData) => {
-    engineRef.current?.applyPhoneControl(data);
-  }, []);
-
-  const setHdgHold = useCallback((enabled: boolean, target?: number | null) => {
-    engineRef.current?.setHdgHold(enabled, target);
-  }, []);
-
-  const loadRoute = useCallback(
-    async (from: string, to: string, apiKey?: string) => {
-      const engine = engineRef.current!;
-      engine.setRouteLoading(true, null);
-      try {
-        const payload = await fetchFlightRoute({
-          fromIcao: from,
-          toIcao: to,
-          apiKey,
-        });
-        engine.loadRoute(payload);
-        return {
-          summary: `${payload.from.icao} → ${payload.to.icao} · ${payload.distanceNm.toFixed(0)} NM · ${payload.source}`,
-          rangeNm: engine.getState().rangeNm,
-        };
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        engine.setRouteLoading(false, msg);
-        throw e instanceof Error ? e : new Error(msg);
-      }
-    },
-    [],
-  );
-
-  const value = useMemo(
+  const value = useMemo<NavContextValue>(
     () => ({
       state,
-      routeLoading: state.routeLoad.loading,
-      routeError: state.routeLoad.error,
-      setDisplayMode,
-      setRange,
-      cycleRange,
-      togglePlayPause,
-      reset,
-      loadRoute,
-      setPhoneEnabled,
-      setPhoneConnected,
-      setPhoneEngaged,
-      applyPhoneControl,
-      setHdgHold,
+      engine,
+      wx,
+      loadRoute: async (dep: string, arr: string) => {
+        engine.setRouteLoading(true, null);
+        try {
+          const res = await fetchFlightRoute(dep, arr);
+          engine.loadRoute(res.route);
+          setWx({ dep: res.depMetar, arr: res.arrMetar });
+        } catch (e) {
+          engine.setRouteLoading(false, e instanceof Error ? e.message : String(e));
+        }
+      },
     }),
-    [
-      state,
-      setDisplayMode,
-      setRange,
-      cycleRange,
-      togglePlayPause,
-      reset,
-      loadRoute,
-      setPhoneEnabled,
-      setPhoneConnected,
-      setPhoneEngaged,
-      applyPhoneControl,
-      setHdgHold,
-    ],
+    [state, engine, wx],
   );
 
   return <NavContext.Provider value={value}>{children}</NavContext.Provider>;

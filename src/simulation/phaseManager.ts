@@ -37,7 +37,7 @@ export function phaseTasTarget(phase: FlightPhase, cruiseTas: number): number {
     case "PARKED":
       return 0;
     case "TAXI":
-      return 18;
+      return 20;
     case "TAKEOFF":
       return 145;
     case "CLIMB":
@@ -45,7 +45,7 @@ export function phaseTasTarget(phase: FlightPhase, cruiseTas: number): number {
     case "CRUISE":
       return cruiseTas;
     case "DESCENT":
-      return cruiseTas * 0.92;
+      return cruiseTas * 0.7;
     case "APPROACH":
       return 155;
     case "LANDING":
@@ -88,11 +88,11 @@ export function maxVsForPhase(phase: FlightPhase): number {
     case "CLIMB":
       return 2200;
     case "CRUISE":
-      return 800;
+      return 1800;
     case "DESCENT":
-      return 2000;
+      return 3200;
     case "APPROACH":
-      return 1200;
+      return 1500;
     case "LANDING":
       return 700;
     default:
@@ -121,4 +121,43 @@ export function approachVs(
   const err = desired - current;
   if (Math.abs(err) <= maxDelta) return desired;
   return current + Math.sign(err) * maxDelta;
+}
+
+export interface ProfileInput {
+  flownNm: number;
+  remainingNm: number;
+  totalNm: number;
+  altFt: number;
+  depElev: number;
+  arrElev: number;
+  cruiseAlt: number;
+  tas: number;
+  elapsedSec: number;
+}
+
+const TAXI_NM = 1.0;
+const CLIMB_FT_PER_NM = 350;
+const DESC_FT_PER_NM = 318; // ~3° path
+
+/** Distance/altitude based phase logic (replaces fixed progress fractions). */
+export function phaseFromProfile(p: ProfileInput): FlightPhase {
+  const firstHalf = p.flownNm < p.totalNm / 2;
+  if (p.flownNm < 0.02 && p.tas < 3) return p.elapsedSec < 6 ? "PARKED" : "TAXI";
+  if (p.flownNm < TAXI_NM && firstHalf) return "TAXI";
+  if (firstHalf && p.altFt - p.depElev < 1500) return "TAKEOFF";
+  if (p.remainingNm < 3) return "LANDING";
+  if (p.remainingNm < 14) return "APPROACH";
+  const descDist = (p.cruiseAlt - p.arrElev) / DESC_FT_PER_NM + 12;
+  if (!firstHalf && p.remainingNm < descDist) return "DESCENT";
+  if (firstHalf && p.altFt < p.cruiseAlt - 300) return "CLIMB";
+  return "CRUISE";
+}
+
+export function profileAltitudeFt(p: ProfileInput): number {
+  const firstHalf = p.flownNm < p.totalNm / 2;
+  if (p.flownNm < TAXI_NM && firstHalf) return p.depElev;
+  if (firstHalf && p.tas < 140 && p.altFt - p.depElev < 50) return p.depElev;
+  const climb = p.depElev + (p.flownNm - TAXI_NM) * CLIMB_FT_PER_NM;
+  const desc = p.arrElev + 30 + Math.max(0, p.remainingNm - 1) * 290;
+  return Math.max(Math.min(p.depElev, p.arrElev), Math.min(p.cruiseAlt, climb, desc));
 }

@@ -1,4 +1,4 @@
-import type { SmoothingLevel } from "../types/control";
+import type { SmoothingLevel } from "../link/protocol";
 import { headingDiff, normalizeHeading } from "./navMath";
 
 export function smoothingAlpha(level: SmoothingLevel): number {

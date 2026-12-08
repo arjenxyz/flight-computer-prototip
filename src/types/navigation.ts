@@ -112,6 +112,12 @@ export interface NavState {
   trail: LatLon[];
   hdgHold: boolean;
   hdgHoldTarget: number | null;
+  /** FCU selected speed (kt IAS-ish, applied as TAS target) — null = managed */
+  apSpd: number | null;
+  /** FCU selected altitude (ft) — null = managed (route profile) */
+  apAlt: number | null;
+  /** Simulation time multiplier */
+  simRate: number;
   /** Pulsed true for one tick when a waypoint is captured */
   wptCapturePulse: boolean;
 }

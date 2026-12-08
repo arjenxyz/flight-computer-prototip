@@ -34,3 +34,4 @@ src-tauri/gen
 # OS
 Thumbs.db
 Desktop.ini
+!.env.example
