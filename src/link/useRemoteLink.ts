@@ -3,6 +3,8 @@ import { createClient, type RealtimeChannel, type SupabaseClient } from "@supaba
 import { useNav } from "../store/navState";
 import { iasFromTas, machFromTas } from "../lib/air";
 import type { NavState, RangeNm } from "../types/navigation";
+import type { AircraftSystems } from "../systems/aircraftSystems";
+import { audioBus } from "../audio/audioBus";
 import {
   PAIR_ALPHABET,
   PROTOCOL_VERSION,
@@ -47,7 +49,7 @@ export function rotatePairCode(): string {
   return c;
 }
 
-export function buildTelemetry(s: NavState): Telemetry {
+export function buildTelemetry(s: NavState, sys?: AircraftSystems): Telemetry {
   const ac = s.aircraft;
   const alt = ac.attitude.altitudeFt;
   return {
@@ -89,13 +91,14 @@ export function buildTelemetry(s: NavState): Telemetry {
       : null,
     routeLoading: s.routeLoad.loading,
     routeError: s.routeLoad.error,
+    sys: sys?.telemetry(),
   };
 }
 
 export type LinkStatus = "NO_CONFIG" | "CONNECTING" | "WAITING" | "LINKED" | "ERROR";
 
 export function useRemoteLink(code: string) {
-  const { engine, loadRoute } = useNav();
+  const { engine, systems, loadRoute } = useNav();
   const [status, setStatus] = useState<LinkStatus>(supabase() ? "CONNECTING" : "NO_CONFIG");
   const [lastRx, setLastRx] = useState<number | null>(null);
   const [dim, setDim] = useState(1);
@@ -150,8 +153,42 @@ export function useRemoteLink(code: string) {
           break;
         case "PING":
           break;
+        case "FLAPS":
+          systems.setFlaps(cmd.pos);
+          break;
+        case "GEAR":
+          systems.setGear(cmd.down);
+          break;
+        case "SPDBRK":
+          systems.setSpeedbrake(cmd.pos);
+          break;
+        case "AUTO_CREW":
+          systems.setAutoCrew(cmd.enabled);
+          break;
+        case "MASTER":
+          systems.master(cmd.which);
+          break;
+        case "ECP":
+          systems.ecp(cmd.key);
+          break;
+        case "ECAM_DO":
+          systems.ecamDo(cmd.id, cmd.idx);
+          break;
+        case "FAIL":
+          systems.setFailure(cmd.id, cmd.active);
+          break;
+        case "FAIL_RANDOM":
+          systems.setRandomFailures(cmd.enabled);
+          break;
+        case "FAIL_CLEAR":
+          systems.clearFailures();
+          break;
+        case "AUDIO":
+          systems.setAudio({ volume: cmd.volume, muted: cmd.muted });
+          void audioBus.unlock().then((ok) => systems.setAudio({ unlocked: ok }));
+          break;
       }
-      void ch?.send({ type: "broadcast", event: "tlm", payload: buildTelemetry(engine.getState()) });
+      void ch?.send({ type: "broadcast", event: "tlm", payload: buildTelemetry(engine.getState(), systems) });
     };
 
     ch.on("broadcast", { event: "cmd" }, ({ payload }) => onCmd(payload as FccCommand))
@@ -178,7 +215,7 @@ export function useRemoteLink(code: string) {
 
     const tlm = setInterval(() => {
       if (!linkedRef.current) return;
-      void ch?.send({ type: "broadcast", event: "tlm", payload: buildTelemetry(engine.getState()) });
+      void ch?.send({ type: "broadcast", event: "tlm", payload: buildTelemetry(engine.getState(), systems) });
     }, 250);
 
     return () => {
@@ -187,7 +224,7 @@ export function useRemoteLink(code: string) {
       ch = null;
       if (c) void sb.removeChannel(c);
     };
-  }, [code, engine]);
+  }, [code, engine, systems]);
 
   return { status, lastRx, dim };
 }

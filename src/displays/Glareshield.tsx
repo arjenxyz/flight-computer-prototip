@@ -35,7 +35,7 @@ const STATUS_TXT: Record<LinkStatus, string> = {
 };
 
 export function Glareshield({ code, status, lastRx }: { code: string; status: LinkStatus; lastRx: number | null }) {
-  const { state } = useNav();
+  const { state, sys, systems } = useNav();
   const ac = state.aircraft;
   const alt = ac.attitude.altitudeFt;
   const mach = alt > 25000;
@@ -56,13 +56,16 @@ export function Glareshield({ code, status, lastRx }: { code: string; status: Li
     const t = setTimeout(() => setBlink(false), 180);
     return () => clearTimeout(t);
   }, [lastRx]);
-  const caution = !!state.routeLoad.error || status === "ERROR";
 
   return (
     <header className="glareshield">
       <div className="gs-masters">
-        <div className={`master warn`}>MASTER<br />WARN</div>
-        <div className={`master caut ${caution ? "lit" : ""}`}>MASTER<br />CAUT</div>
+        <button type="button" className={`master warn ${sys.mwLit ? "lit" : ""}`} onClick={() => systems.master("WARN")}>
+          MASTER<br />WARN
+        </button>
+        <button type="button" className={`master caut ${sys.mcLit ? "lit" : ""}`} onClick={() => systems.master("CAUT")}>
+          MASTER<br />CAUT
+        </button>
       </div>
       <div className="fcu">
         <Window label={mach ? "SPD  MACH" : "SPD  MACH"} value={spd} managed={state.apSpd == null} />

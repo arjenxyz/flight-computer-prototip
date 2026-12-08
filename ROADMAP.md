@@ -122,7 +122,9 @@ Telefon (ArjenHub)                       Supabase Realtime                 Monit
 
 ---
 
-## 3. Bağlantı protokolü (v2)
+## 3. Bağlantı protokolü (v3)
+
+> **v3 (2026-12-08):** yeni komutlar `FLAPS`, `GEAR`, `SPDBRK`, `AUTO_CREW`, `MASTER`, `ECP`, `ECAM_DO`, `FAIL`, `FAIL_RANDOM`, `FAIL_CLEAR`, `AUDIO`; telemetride isteğe bağlı `sys` alanı (`SysTelemetry`). Tam liste `src/link/protocol.ts` içinde.
 
 Kaynak: `src/link/protocol.ts` (monitör) = `src/modules/flight/protocol.ts` (ArjenHub).
 
@@ -286,7 +288,7 @@ Bağımlılıklara göre önerilen sıra. Paralel çalışılabilecek bloklar ay
 > Tüm sesler **Web Audio API ile sentezlenir** (osilatör, zarf, filtre) ya da Arjen'in kendi kaydettiği/telifsiz dosyalardır. Gerçek uçak kayıtlarını repoya koyma.
 > Tarayıcı otomatik oynatma kuralı: ses, kullanıcı etkileşimi olmadan başlamaz → `AUD-01` çözer.
 
-- [ ] **AUD-01 · Ses motoru (AudioBus)** — Boyut: M
+- [x] **AUD-01 · Ses motoru (AudioBus)** — Boyut: M — ✅ v3 2026-12-08 (`src/audio/audioBus.ts`, ilk tık/tuşla açılır)
   - **Hedef:** Merkezî, öncelikli, kanal bazlı ses sistemi.
   - **Adımlar:**
     1. `src/audio/AudioBus.ts`: tek `AudioContext`, master gain, kanallar: `warning` (sürekli tekrar eden), `caution` (tek seferlik), `callout` (konuşma), `ambient` (motor/kabin uğultusu), `ui` (klik).
@@ -296,26 +298,26 @@ Bağımlılıklara göre önerilen sıra. Paralel çalışılabilecek bloklar ay
   - **Dosyalar:** `M: src/audio/AudioBus.ts, src/audio/synth.ts, src/App.tsx, src/link/protocol.ts` · `A: protocol.ts, FlightSimScreen.tsx (ses ayarı)`
   - **Kabul:** Tıklamadan sonra test tonu çalar; telefondan ses kapatılabilir.
 
-- [ ] **AUD-02 · Master Warning: Continuous Repetitive Chime (CRC)** — Boyut: S
+- [x] **AUD-02 · Master Warning: Continuous Repetitive Chime (CRC)** — Boyut: S — ✅ v3 2026-12-08 (sentez CRC, MASTER WARN susturur)
   - **Ses tarifi:** Ardışık iki tonlu "ding-ding" tekrar eder (~ 2 Hz civarı tekrar), kırmızı uyarı süresince ve MASTER WARN basılana kadar. Sentez: iki kısa sinüs+kare karışımı (≈ 1000 Hz ve ≈ 800 Hz, 120 ms, hızlı atak/yavaş sönüm) + hafif yankı.
   - **Adımlar:** `synth.crc()`; FWS kırmızı uyarı açınca başlat; MASTER WARN (monitör butonu / telefon) ile sustur, uyarı devam ediyorsa lamba yanıp söner.
   - **Kabul:** `FAIL ENG 1 FIRE` enjekte edilince CRC + kırmızı MASTER WARN lambası yanıp söner; telefondan basınca ses durur, ECAM mesajı kalır.
   - **Bağımlılık:** AUD-01, FWS-01
 
-- [ ] **AUD-03 · Master Caution: Single Chime (SC)** — Boyut: S
+- [x] **AUD-03 · Master Caution: Single Chime (SC)** — Boyut: S — ✅ v3 2026-12-08
   - **Ses tarifi:** Tek, yumuşak "ding" (~ 1 sn sönüm). Amber ikaz başına bir kez.
   - **Kabul:** Amber ikaz geldiğinde bir kez çalar, MASTER CAUT lambası sabit yanar, basınca söner.
 
-- [ ] **AUD-04 · Autopilot disconnect "cavalry charge"** — Boyut: S
+- [x] **AUD-04 · Autopilot disconnect "cavalry charge"** — Boyut: S — ✅ v3 2026-12-08 (telefon FLY devralınca)
   - **Ses tarifi:** Yükselen kısa trompet benzeri arpej (4–6 nota, ~1.5 sn). Kasıtlı AP kapatmada (telefonda "TAKE CONTROL" veya AP kapatma) bir kez; istemsiz kapanmada MASTER WARN basılana kadar tekrar + kırmızı `AP OFF` ECAM.
   - **Kabul:** FLY ekranında TAKE CONTROL → bir kez çalar; FMA'dan AP1 kalkar.
 
-- [ ] **AUD-05 · Altitude alert "C-chord"** — Boyut: S
+- [x] **AUD-05 · Altitude alert "C-chord"** — Boyut: S — ✅ v3 2026-12-08 (FCU ALT veya CRZ FL ±750 ft)
   - **Mantık (A320):** FCU irtifasına 750 ft kala (yaklaşırken) kısa C-chord + PFD irtifa penceresi sarı yanıp söner; hedeften 250 ft'ten fazla saparsa (yakaladıktan sonra) sürekli C-chord + amber yanıp sönme. Flaplar açıkken ve LAND modunda bastırılır.
   - **Dosyalar:** `M: src/fws/altAlert.ts, src/displays/PFD.tsx`
   - **Kabul:** FCU_ALT 24000 iken 23250 ft geçişinde tek ses; ALT yakalanınca susar.
 
-- [ ] **AUD-06 · Otomatik irtifa çağrıları (RA callouts)** — Boyut: M
+- [x] **AUD-06 · Otomatik irtifa çağrıları (RA callouts)** — Boyut: M — ✅ v3 2026-12-08 (speechSynthesis; 2500…10 + RETARD, 200 ft "minimum")
   - **Mantık:** Alçalmada radyo altimetre: `2500 ("twenty five hundred")`, `1000`, `500`, `400`, `300`, `200`, `100`, `50`, `40`, `30`, `20`, `10`; 10 ft'te/flare sonunda A/THR açıksa `RETARD` (tekrarlı, thrust idle olana kadar). Opsiyonel `MINIMUMS` (DH/MDA'ya göre, MCDU PERF APPR'den).
   - **Uygulama:** (a) `speechSynthesis` (en-US, hızlı, düz ses, pitch 0.8) ya da (b) Arjen'in kaydettiği kısa WAV'lar `public/audio/callouts/*.wav`. İkisini destekle, (b) varsa onu kullan.
   - **Kabul:** Her inişte çağrılar doğru sırayla ve tek sefer; go-around'da sıfırlanır.
@@ -343,44 +345,44 @@ Bağımlılıklara göre önerilen sıra. Paralel çalışılabilecek bloklar ay
 
 ### E2 — ECAM: uyarılar, prosedürler, SD sayfaları
 
-- [ ] **FWS-01 · Uçuş uyarı sistemi çekirdeği (FWC)** — Boyut: L
+- [x] **FWS-01 · Uçuş uyarı sistemi çekirdeği (FWC)** — Boyut: L — ✅ v3 2026-12-08 (`src/systems/aircraftSystems.ts` (FWC + ECAM))
   - **Hedef:** Koşul → mesaj kural motoru.
   - **Adımlar:** `src/fws/rules.ts`: her kural `{id, level: 3|2|1|0 (warning/caution/advisory/memo), title, condition(state), procedure: string[], inhibitPhases: number[], aural: 'CRC'|'SC'|null}`. `src/fws/fwc.ts`: her tick'te kuralları değerlendir, yeni aktif olanları listeye ekle, kalkanları çıkar, MASTER WARN/CAUT lambalarını yönet.
   - **Uçuş fazları (FWC):** Airbus'taki 10 fazlı yapıya benzer bir eşleme kur (1 elektrik açık … 10 motorlar kapandıktan sonra) ve takeoff/landing inhibit uygula (örn. kalkış koşusunda ve son yaklaşmada çoğu amber ikaz bastırılır → E/WD'de `T.O INHIBIT` / `LDG INHIBIT` magenta memo).
   - **Kabul:** En az 15 kural ile birim testleri; inhibit fazında amber ikaz görünmez, faz bitince görünür.
   - **Bağımlılık:** INF-01
 
-- [ ] **FWS-02 · E/WD uyarı alanı** — Boyut: M
+- [x] **FWS-02 · E/WD uyarı alanı** — Boyut: M — ✅ v3 2026-12-08
   - **Hedef:** E/WD alt yarısında gerçekçi yerleşim: solda başlık + prosedür satırları (kırmızı/amber başlık altı çizili, cyan aksiyon satırları "ENG 1 MASTER ....... OFF"), sağda memo/`STS` ve "secondary failures" listesi. Taşan liste için yeşil ↓ ok.
   - **Dosyalar:** `M: src/displays/ECAM.tsx (EWD)`
   - **Kabul:** Aynı anda 1 warning + 2 caution varken öncelik sırası doğru.
 
-- [ ] **FWS-03 · ECAM Control Panel (ECP)** — Boyut: M
+- [x] **FWS-03 · ECAM Control Panel (ECP)** — Boyut: M — ✅ v3 2026-12-08 (monitör alt panel + telefon ECAM ekranı)
   - **Hedef:** `CLR`, `RCL`, `STS`, `EMER CANC`, `ALL`, sayfa tuşları (`ENG BLEED PRESS ELEC HYD FUEL APU COND DOOR WHEEL F/CTL`), `T.O CONFIG`.
   - **Adımlar:** Protokol: `{t:"ECP", key:"CLR"|...}`. Monitörde yalnızca gösterim; telefonda ECP ekranı (`A: screens/FlightEcamScreen.tsx`, hub menüsüne `ECAM` kutusu). `CLR` prosedür satırını/mesajı temizler; `RCL` son temizlenenleri geri çağırır; `T.O CONFIG` kalkış konfigürasyonunu test eder (flap, trim, park freni, spoiler) → hatalıysa `CONFIG` kırmızı uyarısı + CRC.
   - **Kabul:** Telefondan ECP ile tüm akış yürütülebilir.
   - **Bağımlılık:** FWS-01, FWS-02
 
-- [ ] **FWS-04 · Memo'lar ve T.O / LDG MEMO mantığı** — Boyut: S
+- [x] **FWS-04 · Memo'lar ve T.O / LDG MEMO mantığı** — Boyut: S — ✅ v3 2026-12-08
   - T.O MEMO (iki motor çalışınca, kalkıştan önce): AUTO BRK MAX, SIGNS ON, CABIN CHECK, SPLRS ARM, FLAPS T.O, T.O CONFIG NORMAL — tamamlanan maddeler yeşil, eksikler cyan. LDG MEMO (2000 ft RA altında): LDG GEAR DN, SIGNS ON, CABIN CHECK, SPLRS ARM, FLAPS FULL/CONF3.
   - **Bağımlılık:** SYS-06, OVH-03
 
-- [ ] **SD-01 · SD sayfa altyapısı + otomatik sayfa seçimi** — Boyut: M
+- [x] **SD-01 · SD sayfa altyapısı + otomatik sayfa seçimi** — Boyut: M — ✅ v3 2026-12-08 (otomatik sayfa: arıza sayfası > faz)
   - **Hedef:** SD birden çok sayfa gösterir; faza göre otomatik (yerde DOOR/WHEEL, kalkışta ENG, uçuşta CRUISE, alçalmada/yaklaşmada WHEEL), ECP ile manuel, arıza olunca ilgili sayfa otomatik.
   - **Dosyalar:** `M: src/displays/sd/*.tsx (her sayfa ayrı dosya), src/displays/ECAM.tsx`
 
-- [ ] **SD-02 · ENG sayfası** (yağ basıncı/sıcaklığı/miktarı, F.USED, VIB N1/N2, start valf, ignition) — M
-- [ ] **SD-03 · BLEED sayfası** (APU/ENG bleed valfleri, pack akışı, crossbleed, HP valf, sıcaklıklar) — M · Bağımlılık: SYS-03
-- [ ] **SD-04 · PRESS sayfası** (Δp, cabin V/S, cabin alt, outflow valf, safety valf, LDG ELEV) — M · Bağımlılık: SYS-04
-- [ ] **SD-05 · ELEC sayfası** (BAT1/2 voltaj, GEN1/2, APU GEN, EXT PWR, AC/DC baralar, TR'ler, STATIC INV) — L · Bağımlılık: SYS-01
-- [ ] **SD-06 · HYD sayfası** (GREEN/BLUE/YELLOW, EDP, elektrik pompası, PTU, RAT, basınçlar) — M · Bağımlılık: SYS-02
+- [x] **SD-02 · ENG sayfası** (yağ basıncı/sıcaklığı/miktarı, F.USED, VIB N1/N2, start valf, ignition) — M — ✅ v3 2026-12-08 (basit)
+- [x] **SD-03 · BLEED sayfası** (APU/ENG bleed valfleri, pack akışı, crossbleed, HP valf, sıcaklıklar) — M · Bağımlılık: SYS-03 — ✅ v3 2026-12-08 (basit)
+- [x] **SD-04 · PRESS sayfası** (Δp, cabin V/S, cabin alt, outflow valf, safety valf, LDG ELEV) — M · Bağımlılık: SYS-04 — ✅ v3 2026-12-08 (basit)
+- [x] **SD-05 · ELEC sayfası** (BAT1/2 voltaj, GEN1/2, APU GEN, EXT PWR, AC/DC baralar, TR'ler, STATIC INV) — L · Bağımlılık: SYS-01 — ✅ v3 2026-12-08 (basit (GEN1/2, APU, AC1/2))
+- [x] **SD-06 · HYD sayfası** (GREEN/BLUE/YELLOW, EDP, elektrik pompası, PTU, RAT, basınçlar) — M · Bağımlılık: SYS-02 — ✅ v3 2026-12-08 (basit)
 - [ ] **SD-07 · FUEL sayfası** (kanat iç/dış tankları, center tank, pompalar, crossfeed, FOB, F.USED, yakıt sıcaklığı) — M · Bağımlılık: SYS-05
 - [ ] **SD-08 · APU sayfası** (N, EGT, APU GEN yük, bleed, flap kapısı) — S · Bağımlılık: SYS-07
 - [ ] **SD-09 · COND sayfası** (kokpit/ön/arka kabin sıcaklıkları, trim air, hot air) — S
 - [ ] **SD-10 · DOOR/OXY sayfası** (kapılar, kargo kapıları, slide armed, oksijen basıncı) — S · Bağımlılık: OVH-07
 - [ ] **SD-11 · WHEEL sayfası** (takım konumları, fren sıcaklıkları, autobrake, anti-skid, spoiler) — M · Bağımlılık: SYS-06
 - [ ] **SD-12 · F/CTL sayfası** (aileron, elevator, rudder, spoiler pozisyonları, ELAC/SEC/FAC durumu, hidrolik kaynakları) — M · Bağımlılık: FM-08
-- [ ] **SD-13 · STATUS sayfası** (arızalar sonrası limitasyonlar, INOP SYS listesi, iniş kabiliyeti CAT 1/2/3) — M · Bağımlılık: FAIL-01
+- [x] **SD-13 · STATUS sayfası** (arızalar sonrası limitasyonlar, INOP SYS listesi, iniş kabiliyeti CAT 1/2/3) — M · Bağımlılık: FAIL-01 — ✅ v3 2026-12-08
 - [ ] **SD-14 · CRUISE sayfası iyileştirme** (şu anki sayfa sadeleştirilmiş; gerçek düzene yakınlaştır) — S
 
 ---
@@ -411,7 +413,7 @@ Bağımlılıklara göre önerilen sıra. Paralel çalışılabilecek bloklar ay
   - **Kabul:** Flap değiştirince işaretler doğru değişir; birim testleri.
   - **Bağımlılık:** FM-01
 
-- [ ] **FM-05 · Konfigürasyon (flap/slat, gear, speedbrake)** — Boyut: M
+- [x] **FM-05 · Konfigürasyon (flap/slat, gear, speedbrake)** — Boyut: M — ✅ v3 2026-12-08 (VFE/VLE, auto crew modu, managed hız limitleri)
   - Flap kolu 0/1/1+F/2/3/FULL: slat/flap açıları (0/0, 18/0, 18/10, 22/15, 22/20, 27/35 civarı), hareket süreleri (~ kademe başı 6–10 sn), E/WD'de FLAP göstergesi animasyonlu (S ve F çubukları). Gear: 10 sn civarı transit, kapılar, UNLK kırmızı üçgenler (alt panelde var). Speedbrake: kol pozisyonu, flap FULL'da kısıtlama.
   - **Protokol:** `{t:"FLAPS", lever:0..4}`, `{t:"GEAR", down:boolean}`, `{t:"SPDBRK", pos:0..1, armed:boolean}`.
   - **Bağımlılık:** FM-01
@@ -519,13 +521,13 @@ Bağımlılıklara göre önerilen sıra. Paralel çalışılabilecek bloklar ay
 - [ ] **RC-03 · Sidestick v2** — Boyut: M
   - Takeover push button (kırmızı, basılı tutunca öncelik → `PRIORITY LEFT` sesli çağrı AUD-06 altyapısıyla), nötre yaylı dönüş, ölü bölge ayarı, jiroskop için kalibrasyon akışı (telefonu tut → "CENTER"), yatay tutuş desteği (yaw/roll eksen eşlemesi orientation'a göre). FM-08 sonrası komut anlamı "rate/g" olur.
 
-- [ ] **RC-04 · Lamba/uyarı yansıtma** — Boyut: S · Telemetriden MASTER WARN/CAUT, AP/ATHR, FMA özetini telefonda göster; MASTER WARN/CAUT basınca `{t:"MASTER", which:"WARN"|"CAUT"}` gönderir. Bağımlılık: PRO-01, FWS-01
+- [x] **RC-04 · Lamba/uyarı yansıtma** — Boyut: S · Telemetriden MASTER WARN/CAUT, AP/ATHR, FMA özetini telefonda göster; MASTER WARN/CAUT basınca `{t:"MASTER", which:"WARN"|"CAUT"}` gönderir. Bağımlılık: PRO-01, FWS-01 — ✅ v3 2026-12-08 (telefon COCKPIT/ECAM ekranları + haptik)
 
 - [ ] **RC-05 · Thrust levers** — Boyut: M · İki kol (bağlı/ayrı), detent'lerde haptik "çentik", TOGA/FLX-MCT/CL/IDLE/REV etiketleri, A/THR instinctive disconnect butonu (kırmızı). Protokol `{t:"THR", lever:[0..1,0..1]}` (detent değerleri sabitleri `protocol.ts`'de). Bağımlılık: FM-09
 
 - [ ] **RC-06 · Pedestal kumandaları** — Boyut: M · Flap kolu (5 konum, sürükle), gear kolu (kırmızı ok, aşağı/yukarı), speedbrake kolu (ARM/RET/1/2/FULL), park freni, autobrake LO/MED/MAX, ENG MASTER 1/2 + ENG MODE (CRANK/NORM/IGN START). Bağımlılık: FM-05, SYS-07
 
-- [ ] **RC-07 · ECP ve MCDU ekranları** — Boyut: M · FWS-03 ve MCDU-02 telefon tarafı.
+- [x] **RC-07 · ECP ve MCDU ekranları** — Boyut: M · FWS-03 ve MCDU-02 telefon tarafı. — ✅ v3 2026-12-08 (yalnız ECP kısmı (MCDU yok))
 
 - [ ] **RC-08 · Overhead ekranı (telefon)** — Boyut: L · OVH bölümleri sekmeli; her buton monitör durumunu yansıtır (telemetri `tlm_sys`). Bağımlılık: OVH-01, PRO-01
 
@@ -573,14 +575,14 @@ Bağımlılıklara göre önerilen sıra. Paralel çalışılabilecek bloklar ay
 
 ### E8 — Arızalar ve acil durumlar
 
-- [ ] **FAIL-01 · Arıza enjeksiyon altyapısı** — Boyut: M
+- [x] **FAIL-01 · Arıza enjeksiyon altyapısı** — Boyut: M — ✅ v3 2026-12-08 (11 arıza + RANDOM modu)
   - `src/failures/catalog.ts`: arıza listesi `{id, name, system, effects(state), ecamRuleIds}`. Protokol: `{t:"FAIL", id, active:boolean}`, `{t:"FAIL_RANDOM", minutes, severity}` (rastgele zaman penceresinde sürpriz arıza). Telefonda `FAILURES` ekranı: kategori listesi, aktif arızalar, "Rastgele arıza" ayarı, `CLEAR ALL`.
   - **Bağımlılık:** FWS-01
 
-- [ ] **FAIL-02 · ENG FIRE** — M · `ENG 1(2) FIRE` kırmızı, CRC, FIRE handle ışığı, prosedür (THR LEVER IDLE, ENG MASTER OFF, FIRE P/B PUSH, AGENT 1 DISCH after 10 s, ATC NOTIFY, AGENT 2 after 30 s if fire persists). Yangın sönme olasılığı ayarlanabilir.
+- [x] **FAIL-02 · ENG FIRE** — M · `ENG 1(2) FIRE` kırmızı, CRC, FIRE handle ışığı, prosedür (THR LEVER IDLE, ENG MASTER OFF, FIRE P/B PUSH, AGENT 1 DISCH after 10 s, ATC NOTIFY, AGENT 2 after 30 s if fire persists). Yangın sönme olasılığı ayarlanabilir. — ✅ v3 2026-12-08 (prosedür tamamlanınca söner (AGENT 2 yok))
 - [ ] **FAIL-03 · Motor arızası / tek motor uçuşu** — L · N1/N2 düşüşü, asimetrik itki → rudder/yaw (beta target — PFD'de mavi slip göstergesi), drift-down irtifası, `ENG 1 SHUT DOWN` prosedürü, tek motorla iniş.
-- [ ] **FAIL-04 · Hidrolik kayıpları** — M · G, Y, B tek tek ve çiftli (`HYD G+Y SYS LO PR` → alternate law, gear gravity extension, flap kısıtları).
-- [ ] **FAIL-05 · Kabin basınç kaybı ve acil alçalma** — M · `CAB PR EXCESS CAB ALT`, oksijen maskeleri memosu, FCU ile acil alçalma (ALT pull, HDG pull, SPD max), ATC 7700.
+- [x] **FAIL-04 · Hidrolik kayıpları** — M · G, Y, B tek tek ve çiftli (`HYD G+Y SYS LO PR` → alternate law, gear gravity extension, flap kısıtları). — ✅ v3 2026-12-08 (tekli kayıplar, flap/gear yavaşlar)
+- [x] **FAIL-05 · Kabin basınç kaybı ve acil alçalma** — M · `CAB PR EXCESS CAB ALT`, oksijen maskeleri memosu, FCU ile acil alçalma (ALT pull, HDG pull, SPD max), ATC 7700. — ✅ v3 2026-12-08 (otomatik FL100 alçalma)
 - [ ] **FAIL-06 · Elektrik arızaları** — L · GEN arızası, `ELEC EMER CONFIG` (RAT açılır, birçok ekran kapanır — sadece Kaptan PFD/ND ve E/WD kalır), DU'lar karar/siyah ekran.
 - [ ] **FAIL-07 · Gösterge arızaları** — M · ADR arızası (PFD hız/irtifa bantları kırmızı `SPD`/`ALT` bayrakları), IR arızası, `NAV ADR DISAGREE`, unreliable airspeed prosedürü (pitch/thrust tablosu).
 - [ ] **FAIL-08 · İniş takımı arızası** — S · `L/G GEAR NOT DOWNLOCKED`, gravity extension.

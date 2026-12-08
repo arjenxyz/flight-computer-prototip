@@ -94,7 +94,7 @@ export function maxVsForPhase(phase: FlightPhase): number {
     case "APPROACH":
       return 1500;
     case "LANDING":
-      return 700;
+      return 1000;
     default:
       return 1500;
   }
@@ -158,6 +158,6 @@ export function profileAltitudeFt(p: ProfileInput): number {
   if (p.flownNm < TAXI_NM && firstHalf) return p.depElev;
   if (firstHalf && p.tas < 140 && p.altFt - p.depElev < 50) return p.depElev;
   const climb = p.depElev + (p.flownNm - TAXI_NM) * CLIMB_FT_PER_NM;
-  const desc = p.arrElev + 30 + Math.max(0, p.remainingNm - 1) * 290;
+  const desc = p.arrElev + Math.max(0, p.remainingNm - 0.7) * 300;
   return Math.max(Math.min(p.depElev, p.arrElev), Math.min(p.cruiseAlt, climb, desc));
 }

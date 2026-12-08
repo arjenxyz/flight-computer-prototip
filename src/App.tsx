@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { NavProvider } from "./store/navState";
+import { useEffect, useState } from "react";
+import { NavProvider, useNav } from "./store/navState";
+import { audioBus } from "./audio/audioBus";
 import { PFD } from "./displays/PFD";
 import { ND } from "./displays/ND";
 import { EWD, SD } from "./displays/ECAM";
@@ -26,7 +27,58 @@ function DisplayUnit({ name, children, className = "" }: { name: string; childre
   );
 }
 
+/** Drives the aural warning system from the systems layer (direct subscription, no React lag). */
+function useCockpitAudio() {
+  const { systems } = useNav();
+  useEffect(() => {
+    const unsub = systems.onUpdate((s) => {
+      audioBus.setVolume(s.audio.volume, s.audio.muted);
+      audioBus.consume(s.events);
+      audioBus.setCrc(s.crc && s.audio.unlocked && !s.audio.muted);
+      audioBus.setEngines(s.n1[0], s.n1[1]);
+    });
+    // First click anywhere on the monitor enables sound.
+    const unlock = () => void audioBus.unlock().then((ok) => ok && systems.setAudio({ unlocked: true }));
+    window.addEventListener("pointerdown", unlock, { once: true });
+    window.addEventListener("keydown", unlock, { once: true });
+    return () => {
+      unsub();
+      audioBus.setCrc(false);
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, [systems]);
+}
+
+function FlightReport() {
+  const { sys } = useNav();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const r = sys.report;
+  if (!r || now - r.at > 30000) return null;
+  const tone = r.grade === "BUTTER" || r.grade === "SMOOTH" ? "good" : r.grade === "FIRM" ? "ok" : "bad";
+  return (
+    <div className={`report ${tone}`}>
+      <div className="report-title">FLIGHT REPORT</div>
+      <div className="report-grade">{r.grade}</div>
+      {r.lines.map((l) => (
+        <div key={l} className="report-line">{l}</div>
+      ))}
+    </div>
+  );
+}
+
+function AudioHint() {
+  const { sys } = useNav();
+  if (sys.audio.unlocked) return null;
+  return <div className="audio-hint">SES İÇİN EKRANA BİR KEZ TIKLA · CLICK TO ENABLE AUDIO</div>;
+}
+
 function Cockpit() {
+  useCockpitAudio();
   const [code] = useState(getPairCode);
   const { status, lastRx, dim } = useRemoteLink(code);
   return (
@@ -49,6 +101,8 @@ function Cockpit() {
         </div>
       </main>
       <LowerPanel />
+      <FlightReport />
+      <AudioHint />
     </div>
   );
 }

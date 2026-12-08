@@ -237,6 +237,15 @@ export class FlightSimEngine {
   private lastControl: PhoneControlData | null = null;
   private trailAcc = 0;
   private smoothing: SmoothingLevel = "medium";
+  private landedSec = 0;
+  private landingSec = 0;
+  private landRem = Number.POSITIVE_INFINITY;
+  /** Limits imposed by aircraft systems (flaps/gear VFE/VLE, engine out, depress). */
+  private limits: { maxIas: number | null; maxAltFt: number | null; tasFactor: number } = {
+    maxIas: null,
+    maxAltFt: null,
+    tasFactor: 1,
+  };
 
   constructor() {
     this.route = demoPayload();
@@ -310,10 +319,21 @@ export class FlightSimEngine {
       elapsedSec: this.state.simElapsedSec,
     };
     const phase = phaseFromProfile(profile);
+    // Monotonic along-track distance on final so overflying the reference point never climbs.
+    if (phase === "LANDING") {
+      this.landRem = Math.min(this.landRem, profile.remainingNm);
+      profile.remainingNm = this.landRem;
+    } else {
+      this.landRem = Number.POSITIVE_INFINITY;
+    }
     const onGround =
       phase === "PARKED" ||
       phase === "TAXI" ||
-      (phase === "TAKEOFF" && altitudeFt - ctx.route.from.elevationFt < 30);
+      (phase === "TAKEOFF" && altitudeFt - ctx.route.from.elevationFt < 30) ||
+      (phase === "LANDING" && altitudeFt - ctx.route.to.elevationFt < 3);
+    const rolloutTas = phase === "LANDING" && onGround;
+    const groundElev = profile.flownNm < profile.totalNm / 2 ? ctx.route.from.elevationFt : ctx.route.to.elevationFt;
+    const ra = altitudeFt - groundElev;
 
     if (ctx.phoneEngaged && this.lastControl) {
       const ctrl = this.lastControl;
@@ -359,7 +379,7 @@ export class FlightSimEngine {
       vsFpm = approachVs(vsFpm, vsFromPitch, DT);
       altitudeFt = altitudeFt + (vsFpm * DT) / 60;
 
-      const tasTarget = phaseTasTarget(phase, ctx.cruiseTas);
+      const tasTarget = rolloutTas ? 18 : phaseTasTarget(phase, ctx.cruiseTas);
       tas = approachTas(tas, tasTarget, DT);
     } else {
       const profileAlt = profileAltitudeFt(profile);
@@ -367,17 +387,31 @@ export class FlightSimEngine {
         this.state.apAlt != null && phase !== "PARKED" && phase !== "TAXI" && phase !== "LANDING"
           ? this.state.apAlt
           : profileAlt;
-      const altErr = targetAlt - altitudeFt;
+      const cappedAlt =
+        this.limits.maxAltFt != null && phase !== "PARKED" && phase !== "TAXI"
+          ? Math.min(targetAlt, this.limits.maxAltFt)
+          : targetAlt;
+      const altErr = cappedAlt - altitudeFt;
       const maxVs = maxVsForPhase(phase);
-      let vsDesired = Math.max(-maxVs, Math.min(maxVs, altErr * 2.5));
+      const onFinal =
+        (phase === "APPROACH" || phase === "LANDING") &&
+        this.state.apAlt == null &&
+        profileAlt > ctx.route.to.elevationFt + 1;
+      // Glide-path feed-forward (~300 ft/NM) keeps the final approach on slope.
+      const vsFF = onFinal ? -(tas / 60) * 300 : 0;
+      let vsDesired = Math.max(-maxVs, Math.min(maxVs, vsFF + altErr * (onFinal ? 3 : 2.5)));
+      // Autoland flare: progressively arrest sink rate below 40 ft RA
+      if (phase === "LANDING" && ra < 40 && ra > 0.5) vsDesired = -(ra * 3 + 120);
       if (phase === "PARKED" || phase === "TAXI") vsDesired = 0;
       vsFpm = approachVs(vsFpm, vsDesired, DT);
       altitudeFt = altitudeFt + (vsFpm * DT) / 60;
 
-      const tasTarget =
-        this.state.apSpd != null && phase !== "PARKED" && phase !== "TAXI"
-          ? this.state.apSpd
-          : phaseTasTarget(phase, ctx.cruiseTas);
+      const selected = this.state.apSpd != null && phase !== "PARKED" && phase !== "TAXI";
+      const tasTarget = rolloutTas
+        ? 18
+        : selected
+        ? (this.state.apSpd as number) * Math.min(1, this.limits.tasFactor + 0.1)
+        : this.managedLimit(phaseTasTarget(phase, ctx.cruiseTas), altitudeFt, phase);
       tas = approachTas(tas, tasTarget, DT);
 
       let bankTarget = 0;
@@ -394,7 +428,10 @@ export class FlightSimEngine {
       } else if (
         phase !== "PARKED" &&
         phase !== "TAXI" &&
-        activeIndex < plan.waypoints.length
+        !onGround &&
+        activeIndex < plan.waypoints.length &&
+        !(activeIndex === plan.waypoints.length - 1 &&
+          distanceNm(prevAc.position, plan.waypoints[activeIndex].position) < 1.5)
       ) {
         const desired = bearingDeg(
           prevAc.position,
@@ -409,8 +446,14 @@ export class FlightSimEngine {
       }
 
       roll = roll + (bankTarget - roll) * 0.15;
-      const pitchTarget = targetPitch(phase);
+      const pitchTarget = rolloutTas ? 0 : targetPitch(phase);
       pitch = pitch + (pitchTarget - pitch) * 0.08;
+    }
+
+    // Terrain/runway floor
+    if (altitudeFt < groundElev) {
+      altitudeFt = groundElev;
+      if (vsFpm < 0) vsFpm = 0;
     }
 
     const { track, groundSpeed } = onGround
@@ -427,7 +470,7 @@ export class FlightSimEngine {
 
     let nextPlan = plan;
     if (
-      activeIndex < plan.waypoints.length &&
+      activeIndex < plan.waypoints.length - 1 &&
       phase !== "PARKED" &&
       phase !== "TAXI"
     ) {
@@ -439,7 +482,13 @@ export class FlightSimEngine {
       }
     }
 
-    if (progress >= 0.995 && phase === "LANDING") {
+    if (rolloutTas && tas <= 20) this.landedSec += DT;
+    else this.landedSec = 0;
+    if (phase === "LANDING") this.landingSec += DT;
+    else this.landingSec = 0;
+    if (this.landedSec > 14 || this.landingSec > 420) {
+      this.landingSec = 0;
+      this.landedSec = 0;
       const restarted = createStateFromRoute(this.route);
       this.state = {
         ...restarted,
@@ -685,9 +734,26 @@ export class FlightSimEngine {
     };
   }
 
+  /** Managed speed respects 250 kt below FL100, VMO/MMO and configuration limits. */
+  private managedLimit(tasTarget: number, altFt: number, phase: string): number {
+    if (phase === "PARKED" || phase === "TAXI" || phase === "TAKEOFF" || phase === "LANDING") return tasTarget;
+    const k = 1 + (0.02 * Math.max(0, altFt)) / 1000;
+    let maxIas = altFt < 10000 ? 250 : 330;
+    if (this.limits.maxIas != null) maxIas = Math.min(maxIas, this.limits.maxIas);
+    const tK = Math.max(216.65, 288.15 - 0.0019812 * altFt);
+    const mmoTas = 0.8 * 38.967854 * Math.sqrt(tK);
+    return Math.min(tasTarget * this.limits.tasFactor, maxIas * k, mmoTas);
+  }
+
+  /** Set by the aircraft-systems layer (config limits, engine out, emergency descent). */
+  setLimits(maxIas: number | null, maxAltFt: number | null, tasFactor: number): void {
+    this.limits = { maxIas, maxAltFt, tasFactor: Math.max(0.4, Math.min(1, tasFactor)) };
+  }
+
   /** FMS-managed TAS target for the current phase (for PFD magenta bug). */
   managedTas(): number {
-    return phaseTasTarget(this.state.aircraft.phase, this.ctx().cruiseTas);
+    const ac = this.state.aircraft;
+    return this.managedLimit(phaseTasTarget(ac.phase, this.ctx().cruiseTas), ac.attitude.altitudeFt, ac.phase);
   }
 
   setSelectedSpeed(spd: number | null): void {
