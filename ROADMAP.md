@@ -29,6 +29,7 @@ Son güncelleme: 2026-12-08 · Hedef uçak: **Airbus A320 ailesi** (A319 / A320 
    - [E9 — ATC, checklist ve kabin sesleri](#e9--atc-checklist-ve-kabin-sesleri)
    - [E10 — Ekran gerçekçiliği (PFD/ND/ECAM detayları)](#e10--ekran-gerçekçiliği-pfdndecam-detayları)
    - [E11 — Sürüm, QA ve dokümantasyon](#e11--sürüm-qa-ve-dokümantasyon)
+   - [E12 — Eğitmen (eğitim modu)](#e12--eğitmen-eğitim-modu)
 8. [Açık sorular / kararlar](#8-açık-sorular--kararlar)
 9. [Sözlük](#9-sözlük)
 
@@ -124,6 +125,8 @@ Telefon (ArjenHub)                       Supabase Realtime                 Monit
 
 ## 3. Bağlantı protokolü (v3)
 
+> **v3 eki (2026-12-09):** eğitmen komutları `TRN_START`, `TRN_STOP`, `TRN_ACK`, `TRN_LESSON`; telemetride isteğe bağlı `trn` ve `lesson` (bkz. E12).
+>
 > **v3 (2026-12-08):** yeni komutlar `FLAPS`, `GEAR`, `SPDBRK`, `AUTO_CREW`, `MASTER`, `ECP`, `ECAM_DO`, `FAIL`, `FAIL_RANDOM`, `FAIL_CLEAR`, `AUDIO`; telemetride isteğe bağlı `sys` alanı (`SysTelemetry`). Tam liste `src/link/protocol.ts` içinde.
 
 Kaynak: `src/link/protocol.ts` (monitör) = `src/modules/flight/protocol.ts` (ArjenHub).
@@ -643,6 +646,26 @@ Bağımlılıklara göre önerilen sıra. Paralel çalışılabilecek bloklar ay
 - [ ] **QA-04 · Sürüm notları** — S · `CHANGELOG.md`, her push'ta kısa satır.
 - [ ] **QA-05 · ArjenHub APK sürümleme** — S · Flight Deck değişikliklerinden sonra `app.config` sürümü/`versionCode` artışı ve EAS build notu; yeni native modül gerektiren görevler bu dosyada `(APK)` etiketiyle işaretli olsun.
 - [ ] **QA-06 · Kullanıcı kılavuzu** — M · Türkçe kısa kılavuz: monitörü açma, eşleştirme, temel uçuş, FCU, arıza simülasyonu, sorun giderme (NO LINK CFG, AWAITING REMOTE, ses kilidi).
+
+---
+
+### E12 — Eğitmen (eğitim modu)
+
+Amaç: simülatörü acemi biri için gerçek bir eğitim sahasına çevirmek. Eğitmen monitörde (sağ sütun, `T` tuşu / "EĞİTMEN ▸") çalışır; telefonda Flight Deck → **INSTRUCTOR**.
+
+- [x] **TRN-01 · Eğitim planı + adım adım eğitmen + dersler** — L — ✅ 2026-12-09
+  - `src/training/flightPlan.ts`: rotadan plan — seyir FL (tırmanma+alçalma ≤ %70 yol, doğu tek / batı çift FL), uzun rotada step climb, SID irtifası, TOD (3 kuralı), alçalma izni, yaklaşma irtifası, V1/VR/V2/Vapp, her nokta için planlı irtifa/hız (SID/ENR/STAR).
+  - `src/training/instructor.ts`: 23 adım (HAZIRLIK → KALKIŞ → TIRMANIŞ → SEYİR → ALÇALMA → YAKLAŞMA → İNİŞ → DEĞERLENDİRME). Her adım: ne yapılacak, **neden**, nasıl (telefon/klavye), hedef vs şimdi. Sürekli kontroller (VFE/VLE aşımı, takım unutma, profilin üstünde kalma), 1000 ft stabil yaklaşma kapısı, 100 üzerinden not ve debrief. Öğrenci geç kalırsa eğitmen işi yapar ve hata yazar (uçuş devam eder).
+  - `src/training/lessons.ts`: 16 kısa kavram dersi (kendi cümlelerimiz).
+  - Motor: eğitim modunda FCU ALT gerçek uçaktaki gibi **sınır**dır (managed tırmanış/alçalma onu geçmez; APPR fazında süzülüş yolu devralır) ve brifing bitene kadar uçak park yerinde bekler (`setTraining`, `setGroundHold`, `setCruiseAlt`). Eğitimde simüle ekip (autoCrew) kapalı: flap/takım öğrencide.
+  - Protokol: `TRN_START {dep?,arr?}`, `TRN_STOP`, `TRN_ACK`, `TRN_LESSON {id}`; telemetride `trn` (adım, ne/neden, hedefler, uyarı, not, plan özeti) ve `lesson`. `LESSON_TOPICS` iki tarafta.
+  - Klavye (monitör): T panel · Enter TAMAM · W/S FCU ALT ±1000 (Shift ±100) · F/V flap · G takım · Esc dersi kapat.
+  - Not: 2026-12-09 · LTFJ→LTAI başsız testinde kusursuz öğrenci 100/100, alçalma iznini ve takımı unutan öğrenci 80/100 (eğitmen devraldı). ArjenHub tarafı yerel klasöre yazıldı (`screens/FlightTrainScreen.tsx`, `app/(app)/flight/train.tsx`), commit kullanıcıda.
+- [ ] **TRN-02 · Gerçek SID/STAR ve pist seçimi** — XL · K3 kararına bağlı (MCDU-10, NAV-02). Şimdilik ilk ~30 NM SID, son kısım STAR sayılır.
+- [ ] **TRN-03 · Sesli eğitmen** — M · Adım değişince kısa Türkçe sesli talimat (Web Speech API, `tr-TR`), açılıp kapanabilir.
+- [ ] **TRN-04 · Senaryo dersleri** — L · Tek konulu kısa dersler: "sadece iniş (10 NM finalden)", "motor arızası V1 sonrası", "go-around", "rüzgârlı iniş". Her biri hazır başlangıç durumu + kendi adım listesi.
+- [ ] **TRN-05 · Elle uçuş dersi** — L · FLY (sidestick) ile hedef pitch/yatış takibi; PFD'de flight director çubuklarına göre puan.
+- [ ] **TRN-06 · İlerleme kaydı** — M · Uçuş notları Supabase'e (kullanıcı başına), telefonda geçmiş ve en zayıf konu önerisi.
 
 ---
 

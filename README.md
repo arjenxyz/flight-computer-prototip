@@ -3,6 +3,14 @@
 Airbus-style glass cockpit **monitor** (display only): PFD, ND (ROSE NAV / ARC / PLAN), E/WD, SD, FCU glareshield and lower panel.
 It is driven entirely from the **ArjenHub** phone app (Flight module).
 
+## Instructor (training mode)
+
+Press **T** (or the "EĞİTMEN ▸" tab) on the monitor, or open **INSTRUCTOR** in the phone app, pick a route and start a lesson.
+The instructor builds a flight plan (cruise level, SID altitude, step climb, top of descent, STAR and approach altitudes, V-speeds)
+and walks you through the flight step by step in Turkish: what to set (FCU altitude, flaps, gear), when, and **why**.
+It checks you live, steps in if you are too late, grades the flight and gives a debrief. 16 short concept lessons are built in.
+Keyboard: `T` panel · `Enter` OK · `W`/`S` FCU ALT ±1000 (Shift ±100) · `F`/`V` flaps · `G` gear · `Esc` close lesson.
+
 ## How the link works
 
 - Transport: **Supabase Realtime Broadcast**, channel `fcc:<PAIR_CODE>`.

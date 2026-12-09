@@ -4,6 +4,7 @@ import { useNav } from "../store/navState";
 import { iasFromTas, machFromTas } from "../lib/air";
 import type { NavState, RangeNm } from "../types/navigation";
 import type { AircraftSystems } from "../systems/aircraftSystems";
+import { isLessonId, type Instructor } from "../training/instructor";
 import { audioBus } from "../audio/audioBus";
 import {
   PAIR_ALPHABET,
@@ -12,6 +13,7 @@ import {
   channelName,
   isValidCode,
   type FccCommand,
+  type LessonId,
   type PhoneControlData,
   type Telemetry,
 } from "./protocol";
@@ -50,7 +52,7 @@ export function rotatePairCode(): string {
   return c;
 }
 
-export function buildTelemetry(s: NavState, sys?: AircraftSystems): Telemetry {
+export function buildTelemetry(s: NavState, sys?: AircraftSystems, trn?: Instructor): Telemetry {
   const ac = s.aircraft;
   const alt = ac.attitude.altitudeFt;
   return {
@@ -93,19 +95,23 @@ export function buildTelemetry(s: NavState, sys?: AircraftSystems): Telemetry {
     routeLoading: s.routeLoad.loading,
     routeError: s.routeLoad.error,
     sys: sys?.telemetry(),
+    trn: trn?.telemetry(),
+    lesson: trn ? ((trn.state.lesson as LessonId | null) ?? null) : undefined,
   };
 }
 
 export type LinkStatus = "NO_CONFIG" | "CONNECTING" | "WAITING" | "LINKED" | "ERROR";
 
 export function useRemoteLink(code: string) {
-  const { engine, systems, loadRoute } = useNav();
+  const { engine, systems, trainer, loadRoute, startTraining } = useNav();
   const [status, setStatus] = useState<LinkStatus>(supabase() ? "CONNECTING" : "NO_CONFIG");
   const [lastRx, setLastRx] = useState<number | null>(null);
   const [dim, setDim] = useState(1);
   const linkedRef = useRef(false);
   const loadRef = useRef(loadRoute);
   loadRef.current = loadRoute;
+  const trnStartRef = useRef(startTraining);
+  trnStartRef.current = startTraining;
 
   useEffect(() => {
     const sb = supabase();
@@ -191,8 +197,23 @@ export function useRemoteLink(code: string) {
         case "SOUND_TEST":
           if (SOUND_IDS.includes(cmd.id)) systems.soundTest(cmd.id);
           break;
+        case "TRN_START": {
+          const ok = (x: unknown) => typeof x === "string" && /^[A-Z0-9]{3,4}$/i.test(x);
+          if (ok(cmd.dep) && ok(cmd.arr)) void trnStartRef.current(cmd.dep, cmd.arr);
+          else void trnStartRef.current();
+          break;
+        }
+        case "TRN_STOP":
+          trainer.stop();
+          break;
+        case "TRN_ACK":
+          trainer.ack();
+          break;
+        case "TRN_LESSON":
+          trainer.showLesson(isLessonId(cmd.id) ? cmd.id : null);
+          break;
       }
-      void ch?.send({ type: "broadcast", event: "tlm", payload: buildTelemetry(engine.getState(), systems) });
+      void ch?.send({ type: "broadcast", event: "tlm", payload: buildTelemetry(engine.getState(), systems, trainer) });
     };
 
     ch.on("broadcast", { event: "cmd" }, ({ payload }) => onCmd(payload as FccCommand))
@@ -219,7 +240,7 @@ export function useRemoteLink(code: string) {
 
     const tlm = setInterval(() => {
       if (!linkedRef.current) return;
-      void ch?.send({ type: "broadcast", event: "tlm", payload: buildTelemetry(engine.getState(), systems) });
+      void ch?.send({ type: "broadcast", event: "tlm", payload: buildTelemetry(engine.getState(), systems, trainer) });
     }, 250);
 
     return () => {
@@ -228,7 +249,7 @@ export function useRemoteLink(code: string) {
       ch = null;
       if (c) void sb.removeChannel(c);
     };
-  }, [code, engine, systems]);
+  }, [code, engine, systems, trainer]);
 
   return { status, lastRx, dim };
 }

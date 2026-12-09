@@ -52,7 +52,15 @@ export type FccCommand =
   | { t: "FAIL_CLEAR" }
   | { t: "AUDIO"; volume?: number; muted?: boolean }
   /** Play one aural alert on the monitor (training / test). */
-  | { t: "SOUND_TEST"; id: SoundId };
+  | { t: "SOUND_TEST"; id: SoundId }
+  /* instructor (training mode) */
+  /** Start a lesson flight; with dep/arr the route is loaded first. */
+  | { t: "TRN_START"; dep?: string; arr?: string }
+  | { t: "TRN_STOP" }
+  /** "OK / done" for the current instructor step. */
+  | { t: "TRN_ACK" }
+  /** Open a concept lesson on the monitor (null closes it). */
+  | { t: "TRN_LESSON"; id: LessonId | null };
 
 export const FAILURES = [
   "ENG1_FIRE",
@@ -161,6 +169,53 @@ export interface SysTelemetry {
   custom?: SoundId[];
 }
 
+/** Concept lessons the monitor can show (id, short English title for the phone). */
+export const LESSON_TOPICS = [
+  ["PLAN", "Flight plan"],
+  ["SID_STAR", "SID & STAR"],
+  ["FCU_ALT", "FCU altitude"],
+  ["FL", "Feet vs flight level"],
+  ["CRUISE_LEVEL", "Choosing cruise level"],
+  ["STEP_CLIMB", "Step climb"],
+  ["SPEEDS", "IAS, TAS, GS, Mach"],
+  ["SPD250", "250 kt below FL100"],
+  ["VSPEEDS", "V1, VR, V2"],
+  ["FLAPS", "Flaps & slats"],
+  ["GEAR", "Landing gear"],
+  ["TOD", "Top of descent"],
+  ["APPROACH", "Approach & ILS"],
+  ["STABLE", "Stabilised approach"],
+  ["FLARE", "Flare & touchdown"],
+  ["ECAM", "Colour codes"],
+] as const;
+export type LessonId = (typeof LESSON_TOPICS)[number][0];
+
+/** Instructor state for the phone (only while a lesson runs). */
+export interface TrainerTelemetry {
+  /** step index / count */
+  i: number;
+  n: number;
+  id: string;
+  /** phase group (Turkish label) */
+  grp: string;
+  title: string;
+  /** what to do now */
+  say: string;
+  /** why (trimmed) */
+  why: string;
+  /** null = active now; otherwise "coming up in …" */
+  wait: string | null;
+  /** ACK | FCU_ALT | FLAPS | GEAR | WATCH */
+  act: string;
+  lesson: LessonId | null;
+  tgt: { alt?: number | null; spd?: number | null; mach?: number | null; flaps?: number | null; gear?: boolean | null; fcuAlt?: number | null };
+  warn: string | null;
+  score: number;
+  gate: boolean | null;
+  debrief: string[] | null;
+  plan: { dep: string; arr: string; nm: number; crz: number; sid: number; tod: number; app: number; vapp: number; min: number };
+}
+
 export interface Telemetry {
   v: number;
   ts: number;
@@ -193,6 +248,10 @@ export interface Telemetry {
   routeError: string | null;
   /** v3+ */
   sys?: SysTelemetry;
+  /** instructor, present only while a lesson runs */
+  trn?: TrainerTelemetry;
+  /** concept lesson open on the monitor */
+  lesson?: LessonId | null;
 }
 
 export type Role = "monitor" | "remote";

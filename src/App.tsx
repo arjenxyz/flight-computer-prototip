@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { NavProvider, useNav } from "./store/navState";
 import { audioBus } from "./audio/audioBus";
 import { PFD } from "./displays/PFD";
@@ -7,6 +7,7 @@ import { EWD, SD } from "./displays/ECAM";
 import { Glareshield } from "./displays/Glareshield";
 import { LowerPanel } from "./displays/LowerPanel";
 import { SoundsPanel } from "./displays/SoundsPanel";
+import { InstructorPanel, useInstructorKeys } from "./displays/InstructorPanel";
 import { getPairCode, useRemoteLink } from "./link/useRemoteLink";
 import "./App.css";
 
@@ -84,8 +85,16 @@ function Cockpit() {
   useCockpitAudio();
   const [code] = useState(getPairCode);
   const { status, lastRx, dim } = useRemoteLink(code);
+  const { trn } = useNav();
+  const [trnOpen, setTrnOpen] = useState(false);
+  const toggleTrn = useCallback(() => setTrnOpen((o) => !o), []);
+  useInstructorKeys(toggleTrn);
+  // A lesson started from the phone opens the panel on the monitor.
+  useEffect(() => {
+    if (trn.on || trn.lesson) setTrnOpen(true);
+  }, [trn.on, trn.lesson]);
   return (
-    <div className="cockpit" style={{ ["--dim" as string]: dim }}>
+    <div className={`cockpit ${trnOpen ? "with-trn" : ""}`} style={{ ["--dim" as string]: dim }}>
       <Glareshield code={code} status={status} lastRx={lastRx} />
       <main className="panel">
         <DisplayUnit name="PFD">
@@ -102,7 +111,13 @@ function Cockpit() {
             <SD />
           </DisplayUnit>
         </div>
+        <InstructorPanel open={trnOpen} onClose={() => setTrnOpen(false)} />
       </main>
+      {!trnOpen && (
+        <button className="trn-fab" onClick={toggleTrn}>
+          EĞİTMEN ▸
+        </button>
+      )}
       <LowerPanel />
       <FlightReport />
       <AudioHint />
