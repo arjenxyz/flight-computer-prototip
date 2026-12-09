@@ -148,7 +148,7 @@ function computeToWaypoint(
   };
 }
 
-function routeProgress(
+export function routeProgress(
   pos: LatLon,
   plan: FlightPlan,
   totalDist: number,
@@ -240,6 +240,13 @@ export class FlightSimEngine {
   private landedSec = 0;
   private landingSec = 0;
   private landRem = Number.POSITIVE_INFINITY;
+  /**
+   * Training mode (instructor): the FCU altitude works like on the real aircraft —
+   * a clearance limit the managed profile never busts — and the aircraft waits
+   * at the gate until the student has finished the pre-flight steps.
+   */
+  private training = false;
+  private groundHold = false;
   /** Limits imposed by aircraft systems (flaps/gear VFE/VLE, engine out, depress). */
   private limits: { maxIas: number | null; maxAltFt: number | null; tasFactor: number } = {
     maxIas: null,
@@ -318,7 +325,24 @@ export class FlightSimEngine {
       tas,
       elapsedSec: this.state.simElapsedSec,
     };
-    const phase = phaseFromProfile(profile);
+    let phase = phaseFromProfile(profile);
+    if (this.groundHold && profile.flownNm < 0.05 && (phase === "PARKED" || phase === "TAXI")) {
+      phase = "PARKED";
+      this.state = {
+        ...this.state,
+        aircraft: {
+          ...prevAc,
+          tas: 0,
+          groundSpeed: 0,
+          phase,
+          attitude: { ...prevAc.attitude, verticalSpeedFpm: 0, pitch: 0, roll: 0 },
+        },
+        simElapsedSec: Math.min(this.state.simElapsedSec + DT, 5),
+        wptCapturePulse: false,
+      };
+      this.emit();
+      return;
+    }
     // Monotonic along-track distance on final so overflying the reference point never climbs.
     if (phase === "LANDING") {
       this.landRem = Math.min(this.landRem, profile.remainingNm);
@@ -383,10 +407,16 @@ export class FlightSimEngine {
       tas = approachTas(tas, tasTarget, DT);
     } else {
       const profileAlt = profileAltitudeFt(profile);
-      const targetAlt =
-        this.state.apAlt != null && phase !== "PARKED" && phase !== "TAXI" && phase !== "LANDING"
-          ? this.state.apAlt
-          : profileAlt;
+      const fcuActive =
+        this.state.apAlt != null && phase !== "PARKED" && phase !== "TAXI" && phase !== "LANDING";
+      let targetAlt = fcuActive ? (this.state.apAlt as number) : profileAlt;
+      if (this.training) {
+        // Managed CLB/DES never passes the FCU altitude; APPR (glide slope) ignores it.
+        const fcu = this.state.apAlt;
+        const climbSide = profile.flownNm < profile.totalNm / 2;
+        if (fcu == null || phase === "APPROACH" || phase === "LANDING" || !fcuActive) targetAlt = profileAlt;
+        else targetAlt = climbSide ? Math.min(profileAlt, fcu) : Math.max(profileAlt, fcu);
+      }
       const cappedAlt =
         this.limits.maxAltFt != null && phase !== "PARKED" && phase !== "TAXI"
           ? Math.min(targetAlt, this.limits.maxAltFt)
@@ -395,7 +425,7 @@ export class FlightSimEngine {
       const maxVs = maxVsForPhase(phase);
       const onFinal =
         (phase === "APPROACH" || phase === "LANDING") &&
-        this.state.apAlt == null &&
+        (this.state.apAlt == null || this.training) &&
         profileAlt > ctx.route.to.elevationFt + 1;
       // Glide-path feed-forward (~300 ft/NM) keeps the final approach on slope.
       const vsFF = onFinal ? -(tas / 60) * 300 : 0;
@@ -743,6 +773,36 @@ export class FlightSimEngine {
     const tK = Math.max(216.65, 288.15 - 0.0019812 * altFt);
     const mmoTas = 0.8 * 38.967854 * Math.sqrt(tK);
     return Math.min(tasTarget * this.limits.tasFactor, maxIas * k, mmoTas);
+  }
+
+  /** Instructor: switch training behaviour (FCU altitude = clearance limit). */
+  setTraining(on: boolean): void {
+    this.training = on;
+    if (!on) this.groundHold = false;
+  }
+
+  isTraining(): boolean {
+    return this.training;
+  }
+
+  /** Instructor: keep the aircraft parked until the briefing is done. */
+  setGroundHold(hold: boolean): void {
+    this.groundHold = hold;
+  }
+
+  /** Instructor: the planned cruise level replaces the route's default. */
+  setCruiseAlt(ft: number): void {
+    const v = Math.max(5000, Math.min(39000, Math.round(ft / 1000) * 1000));
+    this.route = { ...this.route, cruiseAltFt: v };
+    if (this.state.routeMeta) {
+      this.state = { ...this.state, routeMeta: { ...this.state.routeMeta, cruiseAltFt: v } };
+      this.emit();
+    }
+  }
+
+  /** Current route (for the instructor's flight planner). */
+  getRoute(): LoadedRoutePayload {
+    return this.route;
   }
 
   /** Set by the aircraft-systems layer (config limits, engine out, emergency descent). */
