@@ -16,15 +16,20 @@ import {
   type EcpKey,
   type FailureId,
   type SdPage,
+  type SoundId,
   type SysTelemetry,
 } from "../link/protocol";
 
-export type SoundKind = "CHIME" | "CCHORD" | "CAVALRY" | "SAY" | "CLICK";
 export interface SoundEvent {
   seq: number;
-  kind: SoundKind;
-  text?: string;
+  id: SoundId;
 }
+
+/** Training scenarios: listed with the failures (phone lamp), but they drive aural/PFD alerts, not ECAM. */
+export type ScenarioId = "WINDSHEAR" | "TERRAIN" | "TCAS" | "STALL";
+const SCENARIOS: readonly FailureId[] = ["WINDSHEAR", "TERRAIN", "TCAS", "STALL"];
+type EcamFailure = Exclude<FailureId, ScenarioId>;
+const isScenario = (f: FailureId): f is ScenarioId => SCENARIOS.includes(f);
 
 export interface Alert {
   id: string;
@@ -78,6 +83,10 @@ export interface SystemsState {
   audio: { unlocked: boolean; muted: boolean; volume: number };
   events: SoundEvent[];
   overspeed: boolean;
+  /** Red PFD message from GPWS / windshear / stall / TCAS, null when quiet. */
+  pfdWarn: string | null;
+  /** Sound ids that have a user audio file loaded (reported to the phone). */
+  customSounds: SoundId[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -100,7 +109,7 @@ interface FailDef {
   recover?: number;
 }
 
-const FAIL_DEFS: Record<FailureId, FailDef> = {
+const FAIL_DEFS: Record<EcamFailure, FailDef> = {
   ENG1_FIRE: {
     title: "ENG 1 FIRE",
     lvl: 3,
@@ -193,19 +202,21 @@ const N1_TARGET: Record<FlightPhase, number> = {
   LANDING: 38.0,
 };
 
-const RA_CALLOUTS: { ft: number; say: string }[] = [
-  { ft: 2500, say: "twenty five hundred" },
-  { ft: 1000, say: "one thousand" },
-  { ft: 500, say: "five hundred" },
-  { ft: 400, say: "four hundred" },
-  { ft: 300, say: "three hundred" },
-  { ft: 200, say: "minimum" },
-  { ft: 100, say: "one hundred" },
-  { ft: 50, say: "fifty" },
-  { ft: 40, say: "forty" },
-  { ft: 30, say: "thirty" },
-  { ft: 20, say: "twenty" },
-  { ft: 10, say: "ten" },
+/** Decision height used for "HUNDRED ABOVE" / "MINIMUM" (ft RA). */
+const DH = 200;
+const RA_CALLOUTS: { ft: number; say: SoundId }[] = [
+  { ft: 2500, say: "RA_2500" },
+  { ft: 1000, say: "RA_1000" },
+  { ft: 500, say: "RA_500" },
+  { ft: 400, say: "RA_400" },
+  { ft: DH + 100, say: "HUNDRED_ABOVE" },
+  { ft: DH, say: "MINIMUM" },
+  { ft: 100, say: "RA_100" },
+  { ft: 50, say: "RA_50" },
+  { ft: 40, say: "RA_40" },
+  { ft: 30, say: "RA_30" },
+  { ft: 20, say: "RA_20" },
+  { ft: 10, say: "RA_10" },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -243,6 +254,8 @@ function initialState(): SystemsState {
     audio: { unlocked: false, muted: false, volume: 0.8 },
     events: [],
     overspeed: false,
+    pfdWarn: null,
+    customSounds: [],
   };
 }
 
@@ -265,6 +278,12 @@ export class AircraftSystems {
   private penalized = new Set<string>();
   private touchedDown = false;
   private wasRetard = false;
+  /** wall-clock ms when each repeating voice may sound again */
+  private nextSay = new Map<SoundId, number>();
+  /** wall-clock ms when each running scenario started */
+  private scenStart = new Map<ScenarioId, number>();
+  private scenSaid = new Set<string>();
+  private terrainGood = 0;
   private engine: FlightSimEngine;
 
   constructor(engine: FlightSimEngine) {
@@ -288,10 +307,29 @@ export class AircraftSystems {
     this.s = { ...this.s, ...p };
   }
 
-  private sound(kind: SoundKind, text?: string) {
+  private sound(id: SoundId) {
     this.seq += 1;
-    const events = [...this.s.events, { seq: this.seq, kind, text }].slice(-24);
+    const events = [...this.s.events, { seq: this.seq, id }].slice(-24);
     this.patch({ events });
+  }
+
+  /** Say `id` now and then at most every `everyMs` while called repeatedly. */
+  private repeat(id: SoundId, everyMs: number) {
+    const now = Date.now();
+    if ((this.nextSay.get(id) ?? 0) > now) return;
+    this.nextSay.set(id, now + everyMs);
+    this.sound(id);
+  }
+
+  /** Training / test: play one aural alert. */
+  soundTest(id: SoundId) {
+    this.sound(id);
+    this.emit();
+  }
+
+  setCustomSounds(ids: SoundId[]) {
+    this.patch({ customSounds: ids });
+    this.emit();
   }
 
   /* ------------------------------ commands ----------------------------- */
@@ -369,6 +407,13 @@ export class AircraftSystems {
     let status = this.s.status;
     if (active) {
       fails = [...fails, id];
+      if (isScenario(id)) {
+        this.scenStart.set(id, Date.now());
+        for (const k of [...this.scenSaid]) if (k.startsWith(id)) this.scenSaid.delete(k);
+        this.terrainGood = 0;
+      }
+    } else if (isScenario(id)) {
+      this.scenStart.delete(id);
     } else {
       status = status.filter((x) => x !== FAIL_DEFS[id].status);
     }
@@ -385,7 +430,8 @@ export class AircraftSystems {
   }
 
   clearFailures() {
-    this.patch({ fails: [], secured: [], status: [], alerts: this.s.alerts.filter((a) => !a.failure) });
+    this.scenStart.clear();
+    this.patch({ fails: [], secured: [], status: [], pfdWarn: null, alerts: this.s.alerts.filter((a) => !a.failure) });
     this.recompute();
     this.emit();
   }
@@ -407,7 +453,10 @@ export class AircraftSystems {
     const random = this.s.randomFails;
     const events = this.s.events;
     const report = this.s.report;
-    this.s = { ...initialState(), audio, randomFails: random, events, report };
+    const customSounds = this.s.customSounds;
+    this.s = { ...initialState(), audio, randomFails: random, events, report, customSounds };
+    this.scenStart.clear();
+    this.nextSay.clear();
     this.calloutsDone.clear();
     this.penalized.clear();
     this.touchedDown = false;
@@ -417,6 +466,7 @@ export class AircraftSystems {
   }
 
   private secure(f: FailureId) {
+    if (isScenario(f)) return;
     const def = FAIL_DEFS[f];
     let fails = this.s.fails;
     let status = this.s.status;
@@ -558,7 +608,7 @@ export class AircraftSystems {
     if (this.s.randomFails && (phase === "CLIMB" || phase === "CRUISE" || phase === "DESCENT")) {
       if (this.nextRandomAt === 0) this.nextRandomAt = nav.simElapsedSec + 120 + Math.random() * 180;
       if (nav.simElapsedSec >= this.nextRandomAt) {
-        const pool = FAILURES.filter((f) => !this.s.fails.includes(f) && !(f.endsWith("FIRE") && this.s.fails.some((x) => x.endsWith("FIRE"))));
+        const pool = FAILURES.filter((f) => !isScenario(f) && !this.s.fails.includes(f) && !(f.endsWith("FIRE") && this.s.fails.some((x) => x.endsWith("FIRE"))));
         const pick = pool[Math.floor(Math.random() * pool.length)];
         if (pick) this.patch({ fails: [...this.s.fails, pick] });
         this.nextRandomAt = nav.simElapsedSec + 240 + Math.random() * 300;
@@ -592,16 +642,19 @@ export class AircraftSystems {
       for (const c of RA_CALLOUTS) {
         if (this.lastRa > c.ft && ra <= c.ft && !this.calloutsDone.has(c.ft)) {
           this.calloutsDone.add(c.ft);
-          this.sound("SAY", c.say);
+          this.sound(c.say);
           if (c.ft === 10) this.wasRetard = true;
         }
       }
       if (this.wasRetard && ra < 6) {
-        this.sound("SAY", "retard");
+        this.sound("RETARD");
         this.wasRetard = false;
       }
     }
     if (!secondHalf) this.calloutsDone.clear();
+
+    /* -------- GPWS / windshear / stall / TCAS (aural + red PFD message) -------- */
+    this.warnings(nav, { ra, vs, ias, onGround, secondHalf, dt });
 
     /* -------- touchdown & scoring -------- */
     if (phase === "LANDING" && !this.touchedDown && this.lastRa != null && this.lastRa > 2.5 && ra <= 2.5) {
@@ -635,6 +688,100 @@ export class AircraftSystems {
     }
 
     this.emit();
+  }
+
+  private warnings(nav: NavState, v: { ra: number; vs: number; ias: number; onGround: boolean; secondHalf: boolean; dt: number }) {
+    const { ra, vs, ias, onGround, secondHalf, dt } = v;
+    const phase = nav.aircraft.phase;
+    const alt = nav.aircraft.attitude.altitudeFt;
+    const now = Date.now();
+    const air = !onGround && ra > 30;
+    let pfdWarn: string | null = null;
+    const t = (id: ScenarioId) => (this.scenStart.has(id) ? (now - (this.scenStart.get(id) ?? now)) / 1000 : null);
+    const once = (key: string, id: SoundId) => {
+      if (this.scenSaid.has(key)) return;
+      this.scenSaid.add(key);
+      this.sound(id);
+    };
+    const end = (id: ScenarioId) => {
+      this.scenStart.delete(id);
+      this.patch({ fails: this.s.fails.filter((f) => f !== id) });
+    };
+
+    /* TCAS: traffic advisory → resolution advisory → clear of conflict */
+    const tcas = t("TCAS");
+    if (tcas != null) {
+      const ra1: SoundId = alt > 30000 ? "DESCEND" : "CLIMB";
+      once("TCAS_TA", "TRAFFIC");
+      pfdWarn = "TRAFFIC";
+      if (tcas > 6 && tcas < 24) {
+        pfdWarn = ra1 === "CLIMB" ? "TCAS RA · CLIMB" : "TCAS RA · DESCEND";
+        once("TCAS_RA1", ra1);
+        if (tcas > 13) once("TCAS_RA2", ra1);
+      }
+      if (tcas >= 24) once("TCAS_CLR", "CLEAR_OF_CONFLICT");
+      if (tcas >= 27) end("TCAS");
+    }
+
+    /* GPWS (sink rate / don't sink / too low) — real envelopes, simplified */
+    if (air && ra < 2450) {
+      const sinkLim = 1000 + (Math.max(50, ra) - 50) * (4000 / 2400);
+      if (vs < -sinkLim * 1.35) {
+        this.repeat("PULL_UP", 1700);
+        pfdWarn = "PULL UP";
+        this.penalty("PULL_UP", 100);
+      } else if (vs < -sinkLim) {
+        this.repeat("SINK_RATE", 2600);
+      } else if ((phase === "TAKEOFF" || phase === "CLIMB") && ra < 1500 && ra > 50 && vs < -300) {
+        this.repeat("DONT_SINK", 3000);
+      } else if (secondHalf && ra < 500 && this.s.gearPos < 0.99 && ias < 190) {
+        this.repeat("TOO_LOW_GEAR", 3000);
+      } else if (secondHalf && ra < 245 && this.s.flapPos < 2.9 && ias < 159) {
+        this.repeat("TOO_LOW_FLAPS", 3000);
+      } else if (secondHalf && ra < 1000 && this.s.gearPos < 0.99 && ias > 250) {
+        this.repeat("TOO_LOW_TERRAIN", 3000);
+      }
+    }
+
+    /* Low energy on approach */
+    if ((phase === "APPROACH" || phase === "LANDING") && ra > 100 && ra < 2000 && ias < 110) {
+      this.repeat("SPEED", 5000);
+    }
+
+    /* Terrain scenario: TERRAIN TERRAIN, PULL UP until a positive climb is held */
+    const terr = t("TERRAIN");
+    if (terr != null) {
+      once("TERRAIN", "TERRAIN");
+      if (terr > 1.8) this.repeat("PULL_UP", 1700);
+      pfdWarn = "PULL UP";
+      this.terrainGood = vs > 1500 || nav.aircraft.attitude.pitch > 12 ? this.terrainGood + dt : 0;
+      if (this.terrainGood > 3) {
+        this.patch({ score: this.s.score + 50 });
+        end("TERRAIN");
+      } else if (terr > 45) {
+        this.penalty("TERRAIN", 150);
+        end("TERRAIN");
+      }
+    }
+
+    /* Windshear (reactive) */
+    const ws = t("WINDSHEAR");
+    if (ws != null) {
+      once("WINDSHEAR", "WINDSHEAR");
+      pfdWarn = "WINDSHEAR";
+      if (ws > 15) end("WINDSHEAR");
+    }
+
+    /* Stall (alternate-law style warning): scenario or real low speed */
+    const st = t("STALL");
+    if (st != null && st > 12) end("STALL");
+    const stalling = this.scenStart.has("STALL") || (air && ra > 100 && ias < 112 && phase !== "LANDING");
+    if (stalling) {
+      this.repeat("STALL", 2600);
+      pfdWarn = "STALL";
+    }
+
+    if (pfdWarn !== this.s.pfdWarn) this.patch({ pfdWarn });
   }
 
   private touchdown(vs: number) {
@@ -690,7 +837,7 @@ export class AircraftSystems {
     if (!nav) return;
     const want = new Map<string, Omit<Alert, "since" | "cleared" | "done">>();
     for (const f of this.s.fails) {
-      if (this.s.secured.includes(f)) continue;
+      if (isScenario(f) || this.s.secured.includes(f)) continue;
       const d = FAIL_DEFS[f];
       want.set(f, { id: f, lvl: d.lvl, title: d.title, actions: d.actions, page: d.page, failure: f });
     }
@@ -793,6 +940,7 @@ export class AircraftSystems {
       audio: s.audio.unlocked,
       muted: s.audio.muted,
       volume: s.audio.volume,
+      custom: s.customSounds,
     };
   }
 }

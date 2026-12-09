@@ -8,6 +8,7 @@ import { audioBus } from "../audio/audioBus";
 import {
   PAIR_ALPHABET,
   PROTOCOL_VERSION,
+  SOUND_IDS,
   channelName,
   isValidCode,
   type FccCommand,
@@ -186,6 +187,9 @@ export function useRemoteLink(code: string) {
         case "AUDIO":
           systems.setAudio({ volume: cmd.volume, muted: cmd.muted });
           void audioBus.unlock().then((ok) => systems.setAudio({ unlocked: ok }));
+          break;
+        case "SOUND_TEST":
+          if (SOUND_IDS.includes(cmd.id)) systems.soundTest(cmd.id);
           break;
       }
       void ch?.send({ type: "broadcast", event: "tlm", payload: buildTelemetry(engine.getState(), systems) });

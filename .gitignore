@@ -35,3 +35,7 @@ src-tauri/gen
 Thumbs.db
 Desktop.ini
 !.env.example
+
+# User-supplied cockpit sounds (never committed)
+src/audio/custom/*
+!src/audio/custom/README.md

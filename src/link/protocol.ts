@@ -50,7 +50,9 @@ export type FccCommand =
   | { t: "FAIL"; id: FailureId; active: boolean }
   | { t: "FAIL_RANDOM"; enabled: boolean }
   | { t: "FAIL_CLEAR" }
-  | { t: "AUDIO"; volume?: number; muted?: boolean };
+  | { t: "AUDIO"; volume?: number; muted?: boolean }
+  /** Play one aural alert on the monitor (training / test). */
+  | { t: "SOUND_TEST"; id: SoundId };
 
 export const FAILURES = [
   "ENG1_FIRE",
@@ -64,8 +66,59 @@ export const FAILURES = [
   "GEN2",
   "CAB_PR",
   "BLEED1",
+  /* training scenarios (end by themselves) */
+  "WINDSHEAR",
+  "TERRAIN",
+  "TCAS",
+  "STALL",
 ] as const;
 export type FailureId = (typeof FAILURES)[number];
+
+/**
+ * Aural alerts the monitor can play. Each has a synthesised default; a user
+ * audio file named after the id (e.g. WINDSHEAR.mp3) replaces it on the monitor.
+ */
+export const SOUND_IDS = [
+  /* tones */
+  "CRC",
+  "CHIME",
+  "CCHORD",
+  "CAVALRY",
+  "CRICKET",
+  "CLICK",
+  /* voice: warnings */
+  "WINDSHEAR",
+  "PULL_UP",
+  "TERRAIN",
+  "SINK_RATE",
+  "DONT_SINK",
+  "TOO_LOW_GEAR",
+  "TOO_LOW_FLAPS",
+  "TOO_LOW_TERRAIN",
+  "STALL",
+  "SPEED",
+  "TRAFFIC",
+  "CLIMB",
+  "DESCEND",
+  "CLEAR_OF_CONFLICT",
+  /* voice: radio altimeter callouts */
+  "RA_2500",
+  "RA_1000",
+  "RA_500",
+  "RA_400",
+  "RA_300",
+  "RA_200",
+  "RA_100",
+  "RA_50",
+  "RA_40",
+  "RA_30",
+  "RA_20",
+  "RA_10",
+  "HUNDRED_ABOVE",
+  "MINIMUM",
+  "RETARD",
+] as const;
+export type SoundId = (typeof SOUND_IDS)[number];
 
 export const SD_PAGES = ["ENG", "BLEED", "PRESS", "ELEC", "HYD", "WHEEL", "CRUISE", "STS"] as const;
 export type SdPage = (typeof SD_PAGES)[number];
@@ -104,6 +157,8 @@ export interface SysTelemetry {
   audio: boolean;
   muted: boolean;
   volume: number;
+  /** ids that have a user audio file loaded on the monitor */
+  custom?: SoundId[];
 }
 
 export interface Telemetry {
