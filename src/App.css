@@ -307,3 +307,30 @@ button.master { cursor: pointer; font-family: inherit; }
   background: rgba(0,0,0,.8); border: 1px solid #ffaa10; border-radius: 6px; padding: 6px 12px;
   animation: flash 1.4s steps(2) infinite; pointer-events: none;
 }
+
+/* ---- aural alerts panel ---- */
+.sounds-fab {
+  position: fixed; right: 10px; bottom: 10px; z-index: 16;
+  font: 700 10px/1 'B612 Mono', monospace; letter-spacing: .12em; color: #2fe0ff;
+  background: rgba(0,0,0,.75); border: 1px solid #2fe0ff; border-radius: 4px; padding: 7px 10px; cursor: pointer;
+}
+.sounds-panel {
+  position: fixed; right: 10px; bottom: 10px; z-index: 30; width: min(760px, calc(100vw - 20px));
+  max-height: calc(100vh - 20px); overflow: auto; padding: 12px 14px;
+  font: 12px 'B612 Mono', monospace; color: #d6dade;
+  background: rgba(10,12,14,.96); border: 1px solid #3a4046; border-radius: 8px; box-shadow: 0 10px 40px rgba(0,0,0,.6);
+}
+.sounds-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; letter-spacing: .14em; color: #fff; }
+.sounds-help, .sounds-msg { margin: 8px 0; line-height: 1.45; color: #aeb6bd; }
+.sounds-msg { color: #2cff3a; }
+.sounds-actions { display: flex; gap: 8px; }
+.sounds-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 10px; }
+.sounds-group { display: flex; flex-direction: column; gap: 4px; }
+.sound-row {
+  display: flex; justify-content: space-between; gap: 6px; padding: 5px 7px; cursor: pointer; text-align: left;
+  font: 11px 'B612 Mono', monospace; color: #d6dade; background: #1a1d21; border: 1px solid #000; border-radius: 3px;
+}
+.sound-row:hover { background: #24292e; color: #fff; }
+.sound-row .tag { color: #6b747c; font-size: 9px; }
+.sound-row .tag.custom { color: #2cff3a; }
+.pfd-warn { animation: flash 1s steps(2) infinite; }

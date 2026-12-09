@@ -61,7 +61,7 @@ function Fma({ cols }: { cols: [string, string, string][] }) {
 }
 
 export function PFD() {
-  const { state, engine } = useNav();
+  const { state, engine, sys } = useNav();
   const ac = state.aircraft;
   const { pitch, roll, altitudeFt: alt, verticalSpeedFpm: vs } = ac.attitude;
   const ias = iasFromTas(ac.tas, alt);
@@ -455,6 +455,15 @@ export function PFD() {
         <path d={`M ${trkX} 790 l 10 16 l -10 16 l -10 -16 z`} fill="none" stroke={C.green} strokeWidth={3} />
       </g>
       <line x1={CX} y1={740} x2={CX} y2={790} stroke={C.yellow} strokeWidth={6} />
+
+      {sys.pfdWarn && (
+        <g className="pfd-warn">
+          <rect x={CX - 170} y={608} width={340} height={56} fill="#000" stroke={sys.pfdWarn === "TRAFFIC" ? C.amber : C.red} strokeWidth={3} />
+          <text x={CX} y={648} fill={sys.pfdWarn === "TRAFFIC" ? C.amber : C.red} fontSize={36} fontWeight={700} textAnchor="middle">
+            {sys.pfdWarn}
+          </text>
+        </g>
+      )}
 
       {!state.simRunning && (
         <text x={CX} y={880} fill={C.amber} fontSize={30} textAnchor="middle">

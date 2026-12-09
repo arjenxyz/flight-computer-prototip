@@ -6,6 +6,7 @@ import { ND } from "./displays/ND";
 import { EWD, SD } from "./displays/ECAM";
 import { Glareshield } from "./displays/Glareshield";
 import { LowerPanel } from "./displays/LowerPanel";
+import { SoundsPanel } from "./displays/SoundsPanel";
 import { getPairCode, useRemoteLink } from "./link/useRemoteLink";
 import "./App.css";
 
@@ -37,6 +38,8 @@ function useCockpitAudio() {
       audioBus.setCrc(s.crc && s.audio.unlocked && !s.audio.muted);
       audioBus.setEngines(s.n1[0], s.n1[1]);
     });
+    audioBus.onCustomChange((ids) => systems.setCustomSounds(ids));
+    void audioBus.loadCustom();
     // First click anywhere on the monitor enables sound.
     const unlock = () => void audioBus.unlock().then((ok) => ok && systems.setAudio({ unlocked: true }));
     window.addEventListener("pointerdown", unlock, { once: true });
@@ -103,6 +106,7 @@ function Cockpit() {
       <LowerPanel />
       <FlightReport />
       <AudioHint />
+      <SoundsPanel />
     </div>
   );
 }
